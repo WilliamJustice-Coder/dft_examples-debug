@@ -1,0 +1,7 @@
+# Verified SHA-256 checksums of S7 v5 final signoff deliverables on VM
+# VM directory: ${S7_DIR}/
+d8baace8b9ce46f7b4002c097a8ed3b58e69f178a72a5505ac0a166d47b8363e  routed.clean.vg
+0cf889ab274c8d15481f1c2ce2efc7aef8be2a5ef71067cba9730d6dd9593077  routed.vias.def
+37400b75dd78052464ff470686c01c37267d0d6c0c8f92f9cd96ea7ed342c1cf  routed.spef
+80c7ef80a7227df157762eca859202f737b92b3dda1f1971880cd8c90366eaad  pt_func/physical.sdf
+75506d38468c98c0bda3cdd1c9e4443af5901c87966384b789ed8d9dad91137b  croc_chip.gds
