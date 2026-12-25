@@ -1,4 +1,4 @@
-# Verified SHA-256 checksums of S7 v5 final signoff deliverables on VM
+# Verified SHA-256 checksums of S7 v5 / v7 final signoff deliverables on VM
 # VM directory: ${S7_DIR}/
 d8baace8b9ce46f7b4002c097a8ed3b58e69f178a72a5505ac0a166d47b8363e  routed.clean.vg
 0cf889ab274c8d15481f1c2ce2efc7aef8be2a5ef71067cba9730d6dd9593077  routed.vias.def

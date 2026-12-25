@@ -3,6 +3,7 @@ package tml;
 import xoc.dta.TestMethod;
 import xoc.dta.datatypes.MultiSiteBoolean;
 import xoc.dta.measurement.IMeasurement;
+import xoc.dta.testdescriptor.IFunctionalTestDescriptor;
 
 /**
  * NO_POWER_SAFE dry-run test method for Croc stuck-at patterns (63 digital pins, zero DPS rails).
@@ -12,6 +13,8 @@ import xoc.dta.measurement.IMeasurement;
 public class CrocDryRunTest extends TestMethod {
 
     public IMeasurement measurement;
+
+    public IFunctionalTestDescriptor testDescriptor;
 
     @Override
     public void execute() {
@@ -24,6 +27,9 @@ public class CrocDryRunTest extends TestMethod {
             MultiSiteBoolean pf = measurement.hasPassed();
             for (int site : context.getActiveSites()) {
                 println("Site " + site + " dry-run raw status (NO DUT, disconnected): " + pf.get(site));
+            }
+            if (testDescriptor != null) {
+                testDescriptor.evaluate(pf, measurement);
             }
         }
     }

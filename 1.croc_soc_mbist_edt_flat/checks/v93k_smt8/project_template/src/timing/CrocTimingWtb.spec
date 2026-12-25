@@ -7,8 +7,8 @@ import common.CrocSignalGroups;
  *   output_time_gen_0 : LHXT { '10ns' L/H/X/T; }
  *   output_time_gen_1 : LHXT { '29ns' L/H/X/T; }
  *   bidi_gpio         : LHXT { '0ns' Z; '10ns' L/H/X/T; } 01Z { '0ns' D/U/Z; }
- * Note: 'T' is mapped to r1:Z (tri-state/midband check) as a placeholder;
- *       verify against STILReader output and site SMT8 wavetable docs before comparing T symbols.
+ * Note: 'T' is mapped to d1:Z r1:M; (SMT8 midband compare for high-Z/tristate);
+ *       configure load/vt before future real-silicon T checks.
  */
 spec CrocTimingWtb {
     setup digInOut input_time_gen_0 {

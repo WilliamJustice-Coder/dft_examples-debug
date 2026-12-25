@@ -72,6 +72,16 @@ VALID_INPUT_SYMS = set("01")
 VALID_OUTPUT_SYMS = set("LHXT")
 VALID_BIDI_SYMS = set("01ZLHXT")
 
+RE_RLE = re.compile(r"\\r(\d+)\s+(\S)")
+RE_W = re.compile(r'W\s+"?(\w+)"?\s*;')
+RE_LBL = re.compile(r'"([^"]+)"\s*:')
+RE_V = re.compile(r"V\s*\{")
+RE_MAC = re.compile(r'Macro\s+"([^"]+)"\s*\{')
+RE_ASSIGN = re.compile(r'("[^"]+"|\w+)\s*=\s*([^;]+);')
+RE_ASSIGN_CLEAN = re.compile(r'("[^"]+"|\w+)\s*=\s*[^;]+;')
+RE_MAC_ASSIGN = re.compile(r'"([^"]+)"\s*=\s*([^;]+);')
+RE_MAC_ASSIGN_CLEAN = re.compile(r'"[^"]+"\s*=\s*[^;]+;')
+
 
 def die(msg: str) -> None:
     raise SystemExit(f"ERROR: {msg}")
@@ -116,13 +126,13 @@ def expand_rle(expr: str) -> list[str]:
         if expr[pos].isspace():
             pos += 1
             continue
-        m = re.match(r"\\r(\d+)\s+(\S)", expr[pos:])
+        m = RE_RLE.match(expr, pos)
         if m:
             cnt = int(m.group(1))
             if cnt <= 0:
                 die(f"Invalid repeat count in {expr!r}")
             out.extend([m.group(2)] * cnt)
-            pos += m.end()
+            pos = m.end()
         else:
             ch = expr[pos]
             if ch in "\\;{}":
@@ -267,27 +277,27 @@ def parse_stil(
             break
 
         # W statement
-        m_w = re.match(r'W\s+"?(\w+)"?\s*;', pat_blk[pos:])
+        m_w = RE_W.match(pat_blk, pos)
         if m_w:
             if m_w.group(1) != TSET:
                 die(f"Unsupported WaveformTable {m_w.group(1)!r}")
-            pos += m_w.end()
+            pos = m_w.end()
             continue
 
         # Label "chain_pattern N": or "pattern N":
-        m_lbl = re.match(r'"([^"]+)"\s*:', pat_blk[pos:])
+        m_lbl = RE_LBL.match(pat_blk, pos)
         if m_lbl:
             labels_seen.append(m_lbl.group(1))
-            pos += m_lbl.end()
+            pos = m_lbl.end()
             continue
 
         # V { ... }
-        m_v = re.match(r"V\s*\{", pat_blk[pos:])
+        m_v = RE_V.match(pat_blk, pos)
         if m_v:
-            open_idx = pos + m_v.end() - 1
+            open_idx = m_v.end() - 1
             close_idx = match_brace(pat_blk, open_idx)
             body = pat_blk[open_idx + 1 : close_idx]
-            for am in re.finditer(r'("[^"]+"|\w+)\s*=\s*([^;]+);', body):
+            for am in RE_ASSIGN.finditer(body):
                 lhs = am.group(1).strip('"')
                 vals = expand_rle(am.group(2))
                 if lhs in groups:
@@ -302,7 +312,7 @@ def parse_stil(
                     state[lhs] = vals[0]
                 else:
                     die(f"Unknown LHS {lhs!r} in V block at cycle {len(cycles)}")
-            rem = re.sub(r'("[^"]+"|\w+)\s*=\s*[^;]+;', "", body).strip()
+            rem = RE_ASSIGN_CLEAN.sub("", body).strip()
             if rem:
                 die(f"Unparsed token in V block at cycle {len(cycles)}: {rem!r}")
             emit_current_state("V")
@@ -312,16 +322,16 @@ def parse_stil(
             continue
 
         # Macro "scan_edt_grp1" { ... }
-        m_mac = re.match(r'Macro\s+"([^"]+)"\s*\{', pat_blk[pos:])
+        m_mac = RE_MAC.match(pat_blk, pos)
         if m_mac:
             mname = m_mac.group(1)
             if mname != MACRO_NAME:
                 die(f"Unsupported Macro {mname!r}")
-            open_idx = pos + m_mac.end() - 1
+            open_idx = m_mac.end() - 1
             close_idx = match_brace(pat_blk, open_idx)
             body = pat_blk[open_idx + 1 : close_idx]
             shift_data: dict[str, list[str]] = {}
-            for am in re.finditer(r'"([^"]+)"\s*=\s*([^;]+);', body):
+            for am in RE_MAC_ASSIGN.finditer(body):
                 lhs = am.group(1)
                 if lhs not in SHIFT_MAP:
                     die(f"Unexpected Macro argument {lhs!r}")
@@ -331,7 +341,7 @@ def parse_stil(
                 shift_data[SHIFT_MAP[lhs]] = vals
             if set(shift_data.keys()) != set(SHIFT_MAP.values()):
                 die(f"Macro missing channels: {set(SHIFT_MAP.values()) - set(shift_data.keys())}")
-            rem = re.sub(r'"[^"]+"\s*=\s*[^;]+;', "", body).strip()
+            rem = RE_MAC_ASSIGN_CLEAN.sub("", body).strip()
             if rem:
                 die(f"Unparsed token in Macro block: {rem!r}")
             for bit in range(SCAN_LEN):

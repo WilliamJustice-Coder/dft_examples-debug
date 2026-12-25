@@ -2,7 +2,7 @@ import common.CrocSignalGroups;
 
 /**
  * STRICTLY NO_POWER_SAFE SPEC (FOR PATTERN/WAVEFORM DRY-RUN ONLY).
- * - Zero dcVI power card usage (avoids DC_EK751_FG license checkout)
+ * - Zero DPS power-supply card usage (avoids DPS power license checkout)
  * - ALL digital pins kept DISCONNECTED in safe mode (zero relay closure, zero drive to pins)
  * - Nominal levelSet_dryrun satisfies SmarTest 8 mandatory level assembly check.
  * - Because pins are disconnected and no DUT chip exists, FAIL/no-response is expected.

@@ -1,9 +1,9 @@
 /**
  * Croc SoC Example 1 - SmarTest 8.7.4.1 NO_POWER_SAFE Digital-Only DUT Board
  *   - Digital (63 pins): PS5000 (HD8x32), pogoblocks 210/610/214/614
- *   - Power rails intentionally OMITTED for NO_POWER_SAFE digital dry-run
- *     (eliminates XPS256 / DC_EK751_FG license checkout during measurement Bind
- *      and guarantees zero DPS instrument allocation).
+ *   - Power supply rails intentionally OMITTED for NO_POWER_SAFE digital dry-run
+ *     (eliminates DPS power instrument license checkout during measurement Bind
+ *      and guarantees zero power-supply instrument allocation).
  * WARNING: DRY-RUN / OFFLINE CHANNEL ASSIGNMENT ONLY.
  *          NOT A PHYSICAL LOADBOARD PINOUT. DO NOT APPLY POWER ON REAL HARDWARE.
  */
