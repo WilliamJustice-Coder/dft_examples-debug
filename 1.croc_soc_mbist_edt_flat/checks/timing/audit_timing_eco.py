@@ -122,17 +122,24 @@ def parse_drc_log(drc_log: Path) -> Dict[str, Dict[str, int]]:
     return out
 
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from croc_evidence_root import package_root, REG_REL
+
+
 def main() -> int:
+    if not __debug__:
+        raise SystemExit("This regression requires Python assertions enabled")
     ap = argparse.ArgumentParser(description="DFT-007 offline timing/constraint/ECO/fault audit")
     ap.add_argument(
         "--reg-root",
         type=Path,
-        default=Path(__file__).resolve().parents[4] / "xiazai/dft_examples_pr/Croc_第二轮_20261217/regression_2018",
+        default=None,
     )
     ap.add_argument("--json-out", type=Path, required=True)
     args = ap.parse_args()
 
-    R = args.reg_root.resolve()
+    R = (args.reg_root.resolve() if args.reg_root else package_root() / REG_REL)
     vg_main = R / "1.croc_soc_mbist_edt_flat/tsdb_outdir/dft_inserted_designs/croc_chip_gate.dft_inserted_design/croc_chip.vg"
     vg_eco = R / "croc_eco.2BsQpezk/croc_chip.vg"
 

@@ -140,13 +140,18 @@ def build_synthetic_rle_target(
     return meta
 
 
+from croc_evidence_root import package_root, REG_REL
+
+
 def main() -> int:
+    if not __debug__:
+        raise SystemExit("This regression requires Python assertions enabled")
     ap = argparse.ArgumentParser(description="DFT-005 synthetic interface regression suite")
-    ap.add_argument("--pkg-root", type=Path, default=Path(__file__).resolve().parents[3])
+    ap.add_argument("--pkg-root", type=Path, default=None)
     ap.add_argument("--out-dir", type=Path, required=True)
     args = ap.parse_args()
 
-    B = args.pkg_root.resolve()
+    B = package_root(args.pkg_root)
     out_dir = args.out_dir.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
 

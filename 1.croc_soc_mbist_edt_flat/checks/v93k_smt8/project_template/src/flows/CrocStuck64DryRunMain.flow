@@ -1,0 +1,15 @@
+flow CrocStuck64DryRunMain {
+    setup {
+        suite CrocStuck64DryRun calls tml.CrocDryRunTest {
+            measurement.specification = setupRef(common.CrocStuckDryRunSpec);
+            measurement.operatingSequence = setupRef(seq.CrocStuck64);
+        }
+    }
+
+    execute {
+        CrocStuck64DryRun.execute();
+        println("CrocStuck64DryRun completed (10772 cycles, dual-domain OCC, NO_POWER_SAFE dry-run only).");
+        // BIN_HOOK: auto-enabled by 01_setup_v2.sh when machine DefineBins.java is detected
+        // if (CrocStuck64DryRun.pass) { addBin(1); } else { addBin(2); }
+    }
+}

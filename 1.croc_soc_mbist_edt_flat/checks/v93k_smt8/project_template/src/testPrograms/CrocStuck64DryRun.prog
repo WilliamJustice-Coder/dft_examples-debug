@@ -1,0 +1,16 @@
+/**
+ * Step-3 NO_POWER_SAFE dry-run testprogram with 10772-cycle croc_chip_stuck_64.pat
+ * (37 chain patterns + 64 data patterns, dual-domain OCC verified).
+ * Zero DPS rails in CrocBoard.dbd; all digital pins strictly DISCONNECTED in CrocLevelSafeDryRun.spec.
+ */
+testprogram CrocStuck64DryRun {
+    dutboard = common.CrocBoard;
+
+    testflow PreBind {
+        flow = flows.CrocPreBind;
+    }
+
+    testflow Main {
+        flow = flows.CrocStuck64DryRunMain;
+    }
+}

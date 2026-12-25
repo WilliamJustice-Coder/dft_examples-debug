@@ -1,97 +1,137 @@
 #!/usr/bin/env python3
-"""Merge separate Synopsys DC (SETUP ...)/(HOLD ...) SDF entries into (SETUPHOLD ...).
-
-Why this exists:
-  IHP SG13G2 standard-cell Verilog models (sg13g2_stdcell.v) declare combined
-  $setuphold(...) timing checks inside their specify blocks, whereas Synopsys
-  Design Compiler write_sdf -version 2.1 emits separate (SETUP ...) and (HOLD ...)
-  lines inside (TIMINGCHECK ...). Without merging, Questa reports vsim-SDF-12090
-  and skips back-annotating those timing checks.
-
-Usage:
-  python3 merge_sdf_setuphold.py <input.sdf> <output.sdf>
-"""
+"""把本工程 DC 输出的独立 SETUP / HOLD 转为合并检查。遇到歧义则停止。"""
 from __future__ import annotations
 
 import argparse
-import pathlib
 import re
 import sys
+import tempfile
+from pathlib import Path
 
-_ENTRY_RE = re.compile(
-    r"^\s*\((SETUP|HOLD)\s+(\([^)]+\)|\S+)\s+(\([^)]+\)|\S+)\s+(\([^)]+\))\s*\)\s*$"
-)
-_TC_BLOCK_RE = re.compile(r"\(TIMINGCHECK\r?\n(.*?)\r?\n(\s*)\)", re.S)
+_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|[()]|[^\s()"]+', re.S)
+_NUMBER = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"
+_LIMIT = re.compile(rf"(?:{_NUMBER}|(?:{_NUMBER})?:(?:{_NUMBER})?:(?:{_NUMBER})?)")
 
 
-def merge_sdf_text(text: str) -> tuple[str, dict[str, int]]:
-    stats = {
-        "blocks": 0,
-        "setup_in": 0,
-        "hold_in": 0,
-        "merged_setuphold": 0,
-        "unmatched_setup": 0,
-        "unmatched_hold": 0,
-    }
+def blocks(text):
+    """仅保留 TIMINGCHECK 子树。其他部分按原字节区间复制。"""
+    stack = []
+    start = None
+    for match in _TOKEN.finditer(text):
+        token = match[0]
+        if token.startswith(("//", "/*")):
+            continue
+        if token == "(":
+            stack.append([match.start(), []])
+        elif token == ")":
+            if not stack:
+                raise ValueError("unexpected closing parenthesis")
+            offset, node = stack.pop()
+            if start is not None:
+                if offset == start:
+                    yield start, match.end(), node
+                    start = None
+                else:
+                    stack[-1][1].append(node)
+        elif stack:
+            if token.upper() == "TIMINGCHECK":
+                if start is not None or stack[-1][1]:
+                    raise ValueError("nested or malformed TIMINGCHECK")
+                start = stack[-1][0]
+            if start is not None:
+                stack[-1][1].append(token)
+    if stack:
+        raise ValueError("unclosed SDF expression")
 
-    def _replace_block(match: re.Match[str]) -> str:
+
+def render(node):
+    if isinstance(node, list):
+        return "(" + " ".join(map(render, node)) + ")"
+    return node
+
+
+def endpoint(node):
+    if isinstance(node, str) and node:
+        return node
+    if (isinstance(node, list) and len(node) == 2 and node[0] in ("posedge", "negedge")
+            and isinstance(node[1], str)):
+        return render(node)
+    raise ValueError(f"unsupported timing condition: {render(node)}")
+
+
+def validate_limit(value):
+    if (not isinstance(value, list) or len(value) != 1 or not isinstance(value[0], str)
+            or value[0] == "::" or not _LIMIT.fullmatch(value[0])):
+        raise ValueError(f"unsupported timing limit: {render(value)}")
+
+
+def merge_sdf_text(text):
+    stats = dict(blocks=0, setup_in=0, hold_in=0, merged_setuphold=0,
+                 unmatched_setup=0, unmatched_hold=0)
+    result = []
+    cursor = 0
+    for start, end, block in blocks(text):
         stats["blocks"] += 1
-        body = match.group(1)
-        close_indent = match.group(2)
-        setups: dict[tuple[str, str], str] = {}
-        holds: dict[tuple[str, str], str] = {}
-        others: list[str] = []
-
-        for line in body.splitlines():
-            m = _ENTRY_RE.match(line)
-            if not m:
-                others.append(line)
+        checks = {}
+        combined = set()
+        other = []
+        for entry in block[1:]:
+            if not isinstance(entry, list) or not entry or not isinstance(entry[0], str):
+                raise ValueError(f"invalid TIMINGCHECK entry near byte {start}")
+            kind = entry[0].upper()
+            if kind not in ("SETUP", "HOLD", "SETUPHOLD"):
+                if re.search(r"\(\s*(?:SETUP|HOLD|SETUPHOLD)\b", render(entry), re.I):
+                    raise ValueError("nested timing checks are unsupported")
+                other.append(render(entry))
                 continue
-            kind, p1, p2, val = m.groups()
-            key = (p1, p2)
-            if kind == "SETUP":
-                stats["setup_in"] += 1
-                setups[key] = val
-            else:
-                stats["hold_in"] += 1
-                holds[key] = val
+            if len(entry) != (5 if kind == "SETUPHOLD" else 4):
+                raise ValueError(f"unsupported {kind} syntax: {render(entry)}")
+            key = (endpoint(entry[1]), endpoint(entry[2]))
+            for value in entry[3:]:
+                validate_limit(value)
+            if key in combined or (kind == "SETUPHOLD" and key in checks):
+                raise ValueError(f"overlapping SETUPHOLD in block {stats['blocks']}: {key}")
+            if kind == "SETUPHOLD":
+                combined.add(key)
+                other.append(render(entry))
+                continue
+            pair = checks.setdefault(key, {})
+            if kind in pair:
+                raise ValueError(f"duplicate {kind} in block {stats['blocks']}: {key}")
+            pair[kind] = render(entry[3])
+            stats[kind.lower() + "_in"] += 1
+        out = []
+        for (data, clk), pair in checks.items():
+            if len(pair) != 2:
+                raise ValueError(f"unpaired {list(pair)} in block {stats['blocks']}: {data} {clk}")
+            out.append(f"(SETUPHOLD {data} {clk} {pair['SETUP']} {pair['HOLD']})")
+            stats["merged_setuphold"] += 1
+        result.append(text[cursor:start])
+        result.append("(TIMINGCHECK\n    " + "\n    ".join(out + other) + "\n)")
+        cursor = end
+    if not (stats["setup_in"] == stats["hold_in"] == stats["merged_setuphold"] > 0):
+        raise ValueError("no complete SETUP/HOLD pairs, or constraint counts disagree")
+    result.append(text[cursor:])
+    return "".join(result), stats
 
-        out: list[str] = []
-        used_holds: set[tuple[str, str]] = set()
-        for key, sval in setups.items():
-            if key in holds:
-                out.append(f"    (SETUPHOLD {key[0]} {key[1]} {sval} {holds[key]})")
-                used_holds.add(key)
-                stats["merged_setuphold"] += 1
-            else:
-                out.append(f"    (SETUP {key[0]} {key[1]} {sval})")
-                stats["unmatched_setup"] += 1
-        for key, hval in holds.items():
-            if key not in used_holds:
-                out.append(f"    (HOLD {key[0]} {key[1]} {hval})")
-                stats["unmatched_hold"] += 1
-        out.extend(others)
-        return "(TIMINGCHECK\n" + "\n".join(out) + f"\n{close_indent})"
 
-    merged = _TC_BLOCK_RE.sub(_replace_block, text)
-    return merged, stats
-
-
-def main(argv: list[str]) -> int:
-    ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("input_sdf", type=pathlib.Path)
-    ap.add_argument("output_sdf", type=pathlib.Path)
-    args = ap.parse_args(argv)
-
-    src_text = args.input_sdf.read_text(encoding="utf-8")
-    merged, stats = merge_sdf_text(src_text)
-    args.output_sdf.write_text(merged, encoding="utf-8", newline="\n")
-    print(
-        f"SDF_MERGE_OK input={args.input_sdf} output={args.output_sdf} "
-        f"blocks={stats['blocks']} setup_in={stats['setup_in']} hold_in={stats['hold_in']} "
-        f"merged_setuphold={stats['merged_setuphold']} "
-        f"unmatched_setup={stats['unmatched_setup']} unmatched_hold={stats['unmatched_hold']}"
-    )
+def main(argv):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("input_sdf", type=Path)
+    parser.add_argument("output_sdf", type=Path)
+    args = parser.parse_args(argv)
+    try:
+        if args.input_sdf.resolve() == args.output_sdf.resolve():
+            raise ValueError("choose a separate output file")
+        merged, stats = merge_sdf_text(args.input_sdf.read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory(dir=args.output_sdf.parent) as tmp:
+            p = Path(tmp) / "merged.sdf"
+            p.write_bytes(merged.encode("utf-8"))
+            p.replace(args.output_sdf)
+    except (OSError, ValueError) as exc:
+        print(f"SDF_MERGE_FAILED: {exc}", file=sys.stderr)
+        return 1
+    print("SDF_MERGE_OK", *(f"{key}={value}" for key, value in stats.items()))
     return 0
 
 

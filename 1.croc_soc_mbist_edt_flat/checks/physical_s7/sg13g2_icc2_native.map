@@ -1,0 +1,65 @@
+; Official ICC2 native layer mapping file for IHP SG13G2
+; Format: [all|data|text] tool_layer[:purpose][:use_type]  gds_layer[:gds_datatype]
+; Matches sg13g2_s6.tf layerNumber (1..14) -> IHP SG13G2 PDK GDS layers
+; Fixes ICC2 GDS-017 syntax error caused by legacy Cadence 4-column layer maps.
+
+; Cont (1) -> 6:0
+data  1:0         6:0
+text  1:0         -
+
+; Metal1 (2) -> drawing 8:0, port/pin text 8:25
+data  2:0         8:0
+text  2:0         8:25
+
+; Via1 (3) -> 19:0
+data  3:0         19:0
+text  3:0         -
+
+; Metal2 (4) -> drawing 10:0, text 10:25
+data  4:0         10:0
+text  4:0         10:25
+
+; Via2 (5) -> 29:0
+data  5:0         29:0
+text  5:0         -
+
+; Metal3 (6) -> drawing 30:0, text 30:25
+data  6:0         30:0
+text  6:0         30:25
+
+; Via3 (7) -> 49:0
+data  7:0         49:0
+text  7:0         -
+
+; Metal4 (8) -> drawing 50:0, text 50:25
+data  8:0         50:0
+text  8:0         50:25
+
+; Via4 (9) -> 66:0
+data  9:0         66:0
+text  9:0         -
+
+; Metal5 (10) -> drawing 67:0, text 67:25
+data  10:0        67:0
+text  10:0        67:25
+
+; TopVia1 (11) -> 125:0
+data  11:0        125:0
+text  11:0        -
+
+; TopMetal1 (12) -> drawing 126:0, text 126:25
+data  12:0        126:0
+text  12:0        126:25
+
+; TopVia2 (13) -> 133:0
+data  13:0        133:0
+text  13:0        -
+
+; TopMetal2 (14) -> drawing 134:0, text 134:25
+data  14:0        134:0
+text  14:0        134:25
+
+; Map ICC2 system boundary to prBoundary (189:4) and omit placement blockages
+all   *:*:boundary                 189:4
+all   *:*:hard_placement_blockage  -
+all   *:*:soft_placement_blockage  -

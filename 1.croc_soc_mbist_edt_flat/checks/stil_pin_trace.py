@@ -1118,6 +1118,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--json-out", type=Path, help="Write structured JSON audit report")
     ap.add_argument("--allow-unresolved", action="store_true", help="Do not exit with code 3 when T_unresolved is present")
     args = ap.parse_args(argv)
+    if args.verify_sha256 and not args.profile:
+        ap.error("--verify-sha256 requires --profile")
 
     try:
         rows, report = parse_and_expand(args.stil, args.pin)

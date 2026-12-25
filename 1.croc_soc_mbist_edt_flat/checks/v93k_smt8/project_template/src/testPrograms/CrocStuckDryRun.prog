@@ -1,0 +1,15 @@
+/**
+ * Step-2 NO_POWER_SAFE dry-run testprogram with 4428-cycle croc_chip_stuck.pat.
+ * All DPS rails and digital pins are strictly DISCONNECTED in CrocLevelSafeDryRun.spec.
+ */
+testprogram CrocStuckDryRun {
+    dutboard = common.CrocBoard;
+
+    testflow PreBind {
+        flow = flows.CrocPreBind;
+    }
+
+    testflow Main {
+        flow = flows.CrocStuckDryRunMain;
+    }
+}

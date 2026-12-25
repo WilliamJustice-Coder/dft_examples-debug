@@ -1,0 +1,16 @@
+/**
+ * Step-1 smoke flow: compiles & runs BEFORE importing any .pat file.
+ * Verifies CrocBoard.dbd, CrocSignalGroups/Timing/Level specs, and Java TestMethod.
+ */
+flow CrocSmokeMain {
+    setup {
+        suite CrocSmokeCheck calls tml.CrocSmokeTest {
+        }
+    }
+
+    execute {
+        CrocSmokeCheck.execute();
+        println("CrocSmokeCheck finished (Step-1 skeleton OK)");
+        // addBin(1);  // Uncomment after adding a Bin definition (e.g. DefineBins.java)
+    }
+}

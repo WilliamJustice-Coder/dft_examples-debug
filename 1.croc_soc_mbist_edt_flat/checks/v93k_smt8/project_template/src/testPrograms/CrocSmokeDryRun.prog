@@ -1,0 +1,14 @@
+/**
+ * Step-1 smoke testprogram (no pattern, no power, no relays).
+ */
+testprogram CrocSmokeDryRun {
+    dutboard = common.CrocBoard;
+
+    testflow PreBind {
+        flow = flows.CrocPreBind;
+    }
+
+    testflow Main {
+        flow = flows.CrocSmokeMain;
+    }
+}

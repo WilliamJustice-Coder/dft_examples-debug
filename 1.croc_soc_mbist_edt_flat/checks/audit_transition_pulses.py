@@ -241,17 +241,33 @@ def audit_transition_pulses(reg_root: Path) -> Dict:
     }
 
 
+from croc_evidence_root import package_root, REG_REL
+
+
 def main() -> int:
+    if not __debug__:
+        raise SystemExit("This regression requires Python assertions enabled")
     ap = argparse.ArgumentParser(description="DFT-006 offline audit for transition single-pulse patterns")
     ap.add_argument(
         "--reg-root",
         type=Path,
-        default=Path(__file__).resolve().parents[3] / "xiazai/dft_examples_pr/Croc_第二轮_20261217/regression_2018",
+        default=None,
     )
     ap.add_argument("--json-out", type=Path, required=True)
     args = ap.parse_args()
 
-    res = audit_transition_pulses(args.reg_root.resolve())
+    reg = args.reg_root.resolve() if args.reg_root else package_root() / REG_REL
+    res = audit_transition_pulses(reg)
+    from croc_evidence import verify_postshift
+    evidence = reg.parents[3] / "work/DFT-006/vm_20261218"
+    if evidence.is_dir():
+        res["postshift"] = verify_postshift(reg, evidence)
+        res["status"] = res["postshift"]["status"]
+        for record in res["single_pulse_patterns"]:
+            record["atpg_design_intent_status"] = res["status"]
+        for key in list(res):
+            if "next" in key or "pending" in key:
+                del res[key]
     args.json_out.parent.mkdir(parents=True, exist_ok=True)
     args.json_out.write_text(json.dumps(res, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     gc = res["global_checks"]

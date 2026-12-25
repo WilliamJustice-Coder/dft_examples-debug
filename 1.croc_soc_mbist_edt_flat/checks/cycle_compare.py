@@ -26,6 +26,8 @@ Exit codes:
 from __future__ import annotations
 
 import argparse
+import tempfile
+from itertools import chain
 import csv
 import hashlib
 import json
@@ -167,6 +169,8 @@ def export_canonical_source(
     profile: Optional[str],
     verify_sha256: bool,
 ) -> Dict:
+    if verify_sha256 and not profile:
+        raise ValueError("--verify-sha256 requires --profile")
     # Step 1: Run full strict structural validation via stil_pin_trace.py first!
     _, base_report = spt.parse_and_expand(stil_path, "unused4_o")
     if profile:
@@ -182,6 +186,8 @@ def export_canonical_source(
     groups, scan_groups = spt.parse_signal_groups(txt, raw, signals)
 
     target_pins = resolve_pin_scope(scope, groups, custom_pins)
+    if len(target_pins) != len(set(target_pins)):
+        raise ValueError("duplicate source pins")
     for p in target_pins:
         if p not in signals:
             raise ValueError(f"pin {p!r} not in STIL Signals")
@@ -332,11 +338,12 @@ def export_canonical_source(
 
             pos = spt.skip_ws(body, pos)
 
-    assert cycle0 == base_report["counts"]["tester_cycles"]
+    if cycle0 != base_report["counts"]["tester_cycles"]:
+        raise ValueError("export cycle count differs from STIL")
     meta = {
         "schema_version": SCHEMA_VERSION,
         "format": "canonical_csv",
-        "data_origin": "source_stil_locked",
+        "data_origin": "source_stil_locked" if verify_sha256 else "source_stil_unverified",
         "is_synthetic": False,
         "v93000_validated": False,
         "ref_file": str(stil_path),
@@ -374,6 +381,8 @@ def iter_canonical_cycles(csv_path: Path, expected_pins: List[str]) -> Iterator[
                 cur_cyc = c
                 bucket = {}
             p = row["pin"]
+            if None in row or None in row.values() or p not in pin_set:
+                raise ValueError(f"unexpected pin or invalid field count in {csv_path}, line {reader.line_num}")
             if p in pin_set:
                 if p in bucket:
                     raise ValueError(f"duplicate pin {p!r} at cycle0={c} in {csv_path}")
@@ -421,6 +430,8 @@ def iter_rle_target_cycles(csv_path: Path, expected_pins: List[str]) -> Iterator
                 if rep != cur_rep:
                     raise ValueError(f"inconsistent repeat_count within vec_addr={addr}: {rep} != {cur_rep}")
             p = row["pin"]
+            if None in row or None in row.values() or p not in pin_set:
+                raise ValueError(f"unexpected pin or invalid field count in {csv_path}, line {reader.line_num}")
             if p in pin_set:
                 if p in bucket:
                     raise ValueError(f"duplicate pin {p!r} in vec_addr={addr} in {csv_path}")
@@ -444,16 +455,138 @@ def classify_diff(src: Dict[str, str], tgt: Dict[str, str], diff_fields: List[st
     return "state_mismatch"
 
 
-def compare_tables(
+
+def checked_pins(meta):
+    pins = meta.get("pins")
+    if (not isinstance(pins, list) or not pins or
+            any(not isinstance(p, str) or not p for p in pins) or
+            len(set(pins)) != len(pins) or meta.get("pin_count") != len(pins)):
+        raise ValueError("invalid or duplicate pins / pin_count")
+    return pins
+
+
+def check_source(path, meta):
+    profile = meta.get("profile")
+    approved = spt.TRUSTED_PROFILES.get(profile)
+    if (not approved or meta.get("data_origin") != "source_stil_locked"
+            or meta.get("format") != "canonical_csv" or meta.get("is_synthetic") is not False
+            or meta.get("ref_sha256") != approved["sha256"]):
+        raise ValueError("source must identify an approved, SHA-verified STIL profile")
+    pins = checked_pins(meta)
+    if meta.get("total_cycles") != approved["tester_cycles"] or meta.get("total_rows") != len(pins)*approved["tester_cycles"]:
+        raise ValueError("source counts disagree with trusted profile")
+    if sha256_file(path) != meta.get("csv_sha256"):
+        raise ValueError("source CSV digest mismatch")
+    # 元数据与 CSV 可能同时被重写。以可信 STIL 重新生成对照，避免两边同错。
+    ref = Path(meta["ref_file"])
+    scope = meta["pin_scope"]
+    custom = ",".join(pins) if scope == "custom" else None
+    with tempfile.TemporaryDirectory(prefix="croc_reference_") as tmp:
+        tmp = Path(tmp)
+        verified = export_canonical_source(ref, tmp/"locked.csv", tmp/"locked.json",
+                                           scope, custom, profile, True)
+    if verified["pins"] != pins or verified["csv_sha256"] != meta["csv_sha256"]:
+        raise ValueError("source table disagrees with regenerated trusted STIL")
+    return pins
+
+
+def check_target(path, meta, source, pins, diagnostic):
+    if set(checked_pins(meta)) != set(pins):
+        raise ValueError("pin scope mismatch: export both sides with the same pin set")
+    origin = meta.get("data_origin")
+    if origin not in ("target_converter_export", "synthetic_test_target"):
+        raise ValueError("unknown target data_origin")
+    synthetic = origin == "synthetic_test_target"
+    if meta.get("is_synthetic") is not synthetic:
+        raise ValueError("inconsistent synthetic flag")
+    if not synthetic and not diagnostic and len(pins) != 63:
+        raise ValueError("converter acceptance requires all_63; use --diagnostic-only for subsets")
+    if not synthetic:
+        if not meta.get("profile") or not meta.get("derived_from_source_ref_sha256"):
+            raise ValueError("missing target profile or derived_from_source_ref_sha256")
+        raw = Path(meta["ref_file"])
+        if raw.samefile(source["ref_file"]) or sha256_file(raw) != meta.get("ref_sha256"):
+            raise ValueError("missing independent converter export or wrong ref_sha256")
+    if meta.get("profile", source["profile"]) != source["profile"]:
+        raise ValueError("target profile mismatch")
+    if meta.get("derived_from_source_ref_sha256", meta.get("ref_sha256")) != source["ref_sha256"]:
+        raise ValueError("wrong target STIL provenance")
+    fmt = meta.get("format")
+    digest = meta.get("csv_sha256")
+    # 保留原版合成 RLE 测试格式，ref_sha256 存储其 CSV 摘要。
+    if synthetic and fmt == "rle_target_csv" and digest is None:
+        digest = meta.get("ref_sha256")
+    if sha256_file(path) != digest:
+        raise ValueError("target CSV digest mismatch")
+    if fmt not in ("canonical_csv", "rle_target_csv"):
+        raise ValueError("unsupported target format")
+    for key in (("total_cycles", "total_rows") if fmt == "canonical_csv" else ("expanded_cycles", "compressed_vectors")):
+        if type(meta.get(key)) is not int or meta[key] <= 0:
+            raise ValueError(f"missing or invalid {key}")
+    if fmt == "canonical_csv" and meta["total_rows"] != meta["total_cycles"] * len(pins):
+        raise ValueError("target total_rows mismatch")
+    return synthetic
+
+
+def counted_cycles(table, meta, pins):
+    """每个引脚只允许出现一次，所有格式展开后均从第零拍连续递增。"""
+    rle = meta["format"] == "rle_target_csv"
+    expected = meta["expanded_cycles" if rle else "total_cycles"]
+    rows = iter_rle_target_cycles(table, pins) if rle else iter_canonical_cycles(table, pins)
+    addresses = set()
+    count = 0
+    for cycle, bucket in rows:
+        if cycle != count or count >= expected or len(bucket) != len(pins):
+            raise ValueError(f"cycle {count}: unexpected index {cycle}, length or missing pin")
+        if rle:
+            first = bucket[pins[0]]
+            if first["repeat_pos"] == "0":
+                addr = first["vec_addr"]
+                if not addr or addr in addresses:
+                    raise ValueError(f"invalid or repeated RLE address {addr}")
+                addresses.add(addr)
+        yield cycle, bucket
+        count += 1
+    if count == 0 or count != expected or (rle and len(addresses) != meta["compressed_vectors"]):
+        raise ValueError(f"row/count mismatch: {count} cycles, expected {expected}")
+
+
+def idle_is_safe(row, prior):
+    # 此处约定空闲时所有输出屏蔽、双向脚释放、时钟拉低、其他输入保持。
+    direction = prior["pin_dir"]
+    group = prior["group_or_channel"].split("|")[0]
+    symbol = "X"
+    if direction == "In":
+        symbol = "0" if prior["pin"] in CLOCK_PINS else prior["expected_state"]
+    event = encode_pin_event(direction, group, symbol)
+    return (row["pin_dir"] == direction and row["period_ns"] == prior["period_ns"]
+            and row["expected_state"] == symbol and
+            tuple(row[k] for k in ("action", "masked", "compare_en", "event_ns")) == event)
+
+
+def compare_tables(src_csv, src_meta_path, tgt_csv, tgt_meta_path, idle_map_path, json_out, diagnostic=False):
+    try:
+        rc, report = _compare_tables(src_csv, src_meta_path, tgt_csv, tgt_meta_path,
+                                     idle_map_path, diagnostic)
+    except (ValueError, OSError, KeyError, IndexError, TypeError, AttributeError, csv.Error, spt.StilError) as exc:
+        rc = EXIT_INPUT_ERROR
+        report = {"verdict": "INPUT_ERROR", "exit_code": rc, "reason": str(exc)}
+    report["v93000_validated"] = False
+    if json_out:
+        json_out.parent.mkdir(parents=True, exist_ok=True)
+        json_out.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return rc, report
+
+def _compare_tables(
     src_csv: Path,
     src_meta_path: Path,
     tgt_csv: Path,
     tgt_meta_path: Path,
     idle_map_path: Optional[Path],
-    json_out: Optional[Path],
+    diagnostic: bool,
 ) -> Tuple[int, Dict]:
     # Guard: forbid comparing the exact same file against itself
-    if src_csv.resolve() == tgt_csv.resolve():
+    if src_csv.samefile(tgt_csv):
         return EXIT_INPUT_ERROR, {
             "verdict": "INPUT_ERROR",
             "exit_code": EXIT_INPUT_ERROR,
@@ -470,42 +603,21 @@ def compare_tables(
             "reason": f"schema_version must be {SCHEMA_VERSION}",
         }
 
-    tgt_origin = tgt_meta.get("data_origin", "")
-    if not tgt_origin:
-        return EXIT_INPUT_ERROR, {
-            "verdict": "INPUT_ERROR",
-            "exit_code": EXIT_INPUT_ERROR,
-            "reason": "target metadata missing required 'data_origin'",
-        }
-
-    # Guard: refuse comparing two identically generated source_stil_locked tables with identical CSV SHA-256 as tester signoff
-    if src_meta.get("data_origin") == "source_stil_locked" and tgt_origin == "source_stil_locked":
-        return EXIT_INPUT_ERROR, {
-            "verdict": "INPUT_ERROR",
-            "exit_code": EXIT_INPUT_ERROR,
-            "reason": "refused comparing two source_stil_locked exports; target must be converter export or explicitly labeled synthetic_test_target",
-        }
-
-    is_synthetic = bool(tgt_meta.get("is_synthetic")) or tgt_origin.startswith("synthetic")
-
-    pins: List[str] = list(src_meta["pins"])
-    if set(pins) - set(tgt_meta.get("pins", [])):
-        missing_p = sorted(set(pins) - set(tgt_meta.get("pins", [])))
-        return EXIT_INPUT_ERROR, {
-            "verdict": "INPUT_ERROR",
-            "exit_code": EXIT_INPUT_ERROR,
-            "reason": f"target metadata missing pins required by source: {missing_p[:10]}",
-        }
+    pins = check_source(src_csv, src_meta)
+    is_synthetic = check_target(tgt_csv, tgt_meta, src_meta, pins, diagnostic)
+    tgt_origin = tgt_meta["data_origin"]
 
     # Load optional explicit idle-cycle map: {after_source_cycle: (count, reason)}
     idle_insertions: Dict[int, Tuple[int, str]] = {}
     if idle_map_path is not None:
         imap = json.loads(idle_map_path.read_text(encoding="utf-8"))
-        for entry in imap.get("insertions", []):
-            after_c = int(entry["after_source_cycle"])
-            cnt = int(entry["count"])
-            reason = str(entry.get("reason", "documented_idle"))
-            if cnt <= 0 or after_c in idle_insertions:
+        for entry in imap["insertions"]:
+            after_c = entry["after_source_cycle"]
+            cnt = entry["count"]
+            reason = entry["reason"]
+            if (type(cnt) is not int or type(after_c) is not int or not isinstance(reason, str)
+                    or not reason.strip() or cnt <= 0 or after_c in idle_insertions
+                    or not -1 <= after_c < src_meta["total_cycles"]):
                 return EXIT_INPUT_ERROR, {
                     "verdict": "INPUT_ERROR",
                     "exit_code": EXIT_INPUT_ERROR,
@@ -513,18 +625,9 @@ def compare_tables(
                 }
             idle_insertions[after_c] = (cnt, reason)
 
-    src_iter = iter_canonical_cycles(src_csv, pins)
-    tgt_fmt = tgt_meta.get("format", "canonical_csv")
-    if tgt_fmt == "canonical_csv":
-        tgt_iter = iter_canonical_cycles(tgt_csv, pins)
-    elif tgt_fmt == "rle_target_csv":
-        tgt_iter = iter_rle_target_cycles(tgt_csv, pins)
-    else:
-        return EXIT_INPUT_ERROR, {
-            "verdict": "INPUT_ERROR",
-            "exit_code": EXIT_INPUT_ERROR,
-            "reason": f"unsupported target format {tgt_fmt!r}",
-        }
+    src_iter = counted_cycles(src_csv, src_meta, pins)
+    tgt_fmt = tgt_meta["format"]
+    tgt_iter = counted_cycles(tgt_csv, tgt_meta, pins)
 
     total_diffs = 0
     unresolved_count = 0
@@ -536,11 +639,11 @@ def compare_tables(
     compared_pin_cycles = 0
     idle_cycles_verified = 0
 
-    def consume_documented_idles(after_src_cyc: int) -> None:
+    def consume_documented_idles(after_src_cyc: int, reference) -> None:
         nonlocal total_diffs, first_diff, idle_cycles_verified
         if after_src_cyc not in idle_insertions:
             return
-        cnt, reason = idle_insertions[after_src_cyc]
+        cnt, reason = idle_insertions.pop(after_src_cyc)
         for k in range(cnt):
             nxt = next(tgt_iter, None)
             if nxt is None:
@@ -554,12 +657,11 @@ def compare_tables(
                     }
                 return
             t_cyc, t_bkt = nxt
-            # Verify documented idle cycles do NOT compare or pulse clocks unexpectedly
+            safe_idle = True
             for p in pins:
-                tr = t_bkt.get(p)
-                if tr is None:
-                    continue
-                if tr["compare_en"] == "1" or tr["action"] == "drive_clock_pulse":
+                tr = t_bkt[p]
+                if not idle_is_safe(tr, reference[p]):
+                    safe_idle = False
                     total_diffs += 1
                     diffs_by_pin[p] += 1
                     diffs_by_category["illegal_active_in_idle_cycle"] += 1
@@ -572,15 +674,17 @@ def compare_tables(
                             "target_repeat_pos": int(tr["repeat_pos"]),
                             "pin": p,
                             "target_line": int(tr["src_line"]),
-                            "reason": f"documented idle cycle ({reason}) had active compare/clock pulse on {p}",
+                            "reason": f"documented idle cycle ({reason}) had unexpected event on {p}",
                             "target_record": tr,
                         }
-            idle_cycles_verified += 1
+            if safe_idle:
+                idle_cycles_verified += 1
 
     # Optional pre-cycle-0 idle cycles (after_source_cycle = -1)
-    consume_documented_idles(-1)
+    first_source = next(src_iter)
+    consume_documented_idles(-1, first_source[1])
 
-    for s_cyc, s_bkt in src_iter:
+    for s_cyc, s_bkt in chain([first_source], src_iter):
         tgt_item = next(tgt_iter, None)
         if tgt_item is None:
             total_diffs += len(pins)
@@ -671,7 +775,7 @@ def compare_tables(
                         "target_record": {k: tr[k] for k in COMPARE_FIELDS},
                     }
 
-        consume_documented_idles(s_cyc)
+        consume_documented_idles(s_cyc, s_bkt)
 
     # Check if target has extra trailing cycles beyond source
     extra_tgt_cycles = 0
@@ -693,6 +797,8 @@ def compare_tables(
                 "reason": f"target has extra trailing cycle(s) starting at target_cycle0={t_cyc}",
             }
 
+    if idle_insertions:
+        raise ValueError("unconsumed idle map entries")
     if total_diffs > 0:
         verdict, exit_code = "MISMATCH", EXIT_MISMATCH
     elif unresolved_count > 0:
@@ -705,6 +811,8 @@ def compare_tables(
         "verdict": verdict,
         "exit_code": exit_code,
         "is_synthetic_target": is_synthetic,
+        "all_63_checked": len(pins) == 63 and compared_cycles == src_meta["total_cycles"],
+        "diagnostic_only": diagnostic or len(pins) != 63 or is_synthetic,
         "v93000_validated": False,
         "provenance_notice": (
             "SYNTHETIC_TARGET_INTERFACE_TEST_ONLY: NOT V93000/SmarTest 8 validated"
@@ -744,10 +852,6 @@ def compare_tables(
         "first_unresolved": first_unresolved,
     }
 
-    if json_out:
-        json_out.parent.mkdir(parents=True, exist_ok=True)
-        json_out.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-
     return exit_code, report
 
 
@@ -769,6 +873,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_cmp.add_argument("--source-meta", type=Path, required=True)
     p_cmp.add_argument("--target-csv", type=Path, required=True)
     p_cmp.add_argument("--target-meta", type=Path, required=True)
+    p_cmp.add_argument("--diagnostic-only", action="store_true", help="Allow subset checks for diagnosis only")
     p_cmp.add_argument("--idle-map", type=Path, help="Optional explicit idle-cycle insertion map JSON")
     p_cmp.add_argument("--json-out", type=Path, help="Output JSON comparison report")
 
@@ -792,10 +897,12 @@ def main(argv: Optional[List[str]] = None) -> int:
         return EXIT_MATCH
 
     rc, report = compare_tables(
-        args.source_csv, args.source_meta, args.target_csv, args.target_meta, args.idle_map, args.json_out
+        args.source_csv, args.source_meta, args.target_csv, args.target_meta, args.idle_map, args.json_out, args.diagnostic_only
     )
     if rc == EXIT_MATCH:
         tag = "[SYNTHETIC]" if report["is_synthetic_target"] else "[TARGET]"
+        if report["diagnostic_only"]:
+            tag += "[DIAGNOSTIC_ONLY]"
         s = report["summary"]
         print(f"MATCH {tag} pins={s['pin_count']} cycles={s['compared_cycles']} pin_cycles={s['compared_pin_cycles']} diffs=0 unresolved=0")
     elif rc == EXIT_MISMATCH:

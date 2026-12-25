@@ -1,0 +1,14 @@
+flow CrocStuckDryRunMain {
+    setup {
+        suite CrocStuck3DryRun calls tml.CrocDryRunTest {
+            measurement.specification = setupRef(common.CrocStuckDryRunSpec);
+            measurement.operatingSequence = setupRef(seq.CrocStuck3);
+        }
+    }
+
+    execute {
+        CrocStuck3DryRun.execute();
+        println("CrocStuck3DryRun completed (NO_POWER_SAFE dry-run only, NOT silicon test).");
+        // addBin(1);  // Uncomment after adding a Bin definition (e.g. DefineBins.java)
+    }
+}

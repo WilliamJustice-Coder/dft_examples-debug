@@ -6,12 +6,13 @@ Strictly separates offline source/reference preparation from site-dependent V930
   directly from verified Croc Example 1 stuck-at and transition STIL files.
 - Leaves all site-specific electrical/hardware fields explicitly marked TBD_BY_SITE_ENGINEER
   (NEVER fabricates SmarTest 8 version, licenses, voltage levels, pin-card numbers, or conversion logs).
-- Gates transition pattern V93000 conversion behind DFT-006 VM PatDB confirmation and fast-clock architecture.
+- Gates transition pattern V93000 conversion behind archived DFT-006 evidence and site fast-clock architecture.
 """
 
 from __future__ import annotations
 
 import argparse
+import tempfile
 import csv
 import hashlib
 import json
@@ -71,27 +72,47 @@ def parse_stil_signal_names(stil_path: Path) -> Dict[str, str]:
     return dict(re.findall(r'"([^"]+)"\s+(In|Out|InOut)\s*;', blk))
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser(description="Build DFT-008 V93000 offline preparation bundle")
-    ap.add_argument("--pkg-root", type=Path, default=Path(__file__).resolve().parents[3])
-    ap.add_argument("--out-dir", type=Path, required=True)
-    args = ap.parse_args()
+from croc_evidence_root import package_root, REG_REL
+from croc_evidence import verify_files, verify_replays, verify_postshift, require
+from cycle_compare import export_canonical_source
 
-    B = args.pkg_root.resolve()
-    out_dir = args.out_dir.resolve()
-    out_dir.mkdir(parents=True, exist_ok=True)
 
+def build(B, out_dir):
+    hashes = verify_files(B)
+    from timing.audit_timing_eco import parse_dc_summary, parse_check_ports
+    reg = B / REG_REL
+    gaps = parse_check_ports(reg / "croc_sta.CFI5iwEv/synth/check.rpt")
+    timing = {
+        "worst_setup_ns": parse_dc_summary(reg / "dc.log")["synth"]["worst_setup_ns"],
+        "missing_input_delay": len(gaps["missing_input_delay_ports"]),
+        "unconstrained_max": len(gaps["unconstrained_max_endpoints"]),
+    }
+    require((timing["worst_setup_ns"], timing["missing_input_delay"], timing["unconstrained_max"])
+            == (-576.3075, 37, 40), "unexpected baseline timing evidence")
+    evidence = verify_replays(B)
+    pulse = verify_postshift(B / REG_REL, B / "work/DFT-006/vm_20261218")
     stil_3 = B / "xiazai/dft_examples_pr/DFT工程/DFT-002/croc_chip_stuck.stil"
     stil_64 = B / "xiazai/dft_examples_pr/DFT工程/证据/regression_2018/dft93k_02/run/5.generate_atpg_patterns/patterns/croc_chip_stuck.stil"
     stil_full_stuck = B / "xiazai/dft_examples_pr/Croc_第二轮_20261217/regression_2018/1.croc_soc_mbist_edt_flat/5.generate_atpg_patterns/patterns/croc_chip_stuck.stil"
     stil_full_trans = B / "xiazai/dft_examples_pr/Croc_第二轮_20261217/regression_2018/1.croc_soc_mbist_edt_flat/5.generate_atpg_patterns/patterns/croc_chip_transition.stil"
     vg_main = B / "xiazai/dft_examples_pr/Croc_第二轮_20261217/regression_2018/1.croc_soc_mbist_edt_flat/tsdb_outdir/dft_inserted_designs/croc_chip_gate.dft_inserted_design/croc_chip.vg"
 
-    # Strictly validate 3-pat and 64-pat stuck-at STIL via stil_pin_trace
-    _, rep_3 = spt.parse_and_expand(stil_3, "unused4_o")
-    assert spt.check_profile(rep_3, "stuck_3", verify_sha256=True) is None
-    _, rep_64 = spt.parse_and_expand(stil_64, "unused4_o")
-    assert spt.check_profile(rep_64, "stuck_64", verify_sha256=True) is None
+    reports = {}
+    for profile, path in (("stuck_3", stil_3), ("stuck_64", stil_64), ("stuck_full", stil_full_stuck)):
+        _, report = spt.parse_and_expand(path, "unused4_o")
+        require(spt.check_profile(report, profile, verify_sha256=True) is None, profile)
+        reports[profile] = report
+    rep_3, rep_64 = reports["stuck_3"], reports["stuck_64"]
+    refs = {}
+    for profile, path in (("stuck_3", stil_3), ("stuck_64", stil_64)):
+        csv_name = f"src_{profile}_all_63.csv"
+        meta_name = f"src_{profile}_all_63.meta.json"
+        meta = export_canonical_source(path, out_dir / csv_name, out_dir / meta_name,
+                                       "all_63", None, profile, True)
+        require(meta["pin_count"] == 63 and meta["total_rows"] == 63 * meta["total_cycles"], profile)
+        meta["csv_file"] = csv_name
+        (out_dir / meta_name).write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        refs[profile] = {"all_63": csv_name, "meta": meta_name, "csv_sha256": meta["csv_sha256"]}
 
     # Parse pin lists & signal groups directly from stuck-at and transition STIL
     raw_s3 = stil_3.read_text(encoding="utf-8")
@@ -100,12 +121,12 @@ def main() -> int:
     stuck_groups, _ = spt.parse_signal_groups(txt_s3, raw_s3, stuck_sigs)
     trans_sigs = parse_stil_signal_names(stil_full_trans)
 
-    assert len(stuck_sigs) == 63 and len(trans_sigs) == 53
+    require(len(stuck_sigs) == 63 and len(trans_sigs) == 53, "unexpected pin counts")
     omitted_in_trans = sorted(set(stuck_sigs) - set(trans_sigs))
-    assert omitted_in_trans == sorted([
+    require(omitted_in_trans == sorted([
         "clk_i", "jtag_tck_i", "jtag_tdo_o", "uart_tx_o", "status_o",
         "unused0_o", "unused1_o", "unused2_o", "unused3_o", "unused7_o",
-    ])
+    ]), "unexpected transition exclusions")
 
     pin_rows: List[Dict] = []
     for idx, (pname, pdir) in enumerate(stuck_sigs.items()):
@@ -172,57 +193,35 @@ def main() -> int:
             "blockers": [
                 "clk_i (10 ns) and jtag_tck_i (100 ns) are omitted from transition STIL and require explicit V93000 free-running/synchronized clock-source architecture (cannot simply share a single 40 ns digital period).",
                 "jtag_tck_i (SoC debug JTAG) MUST NOT be conflated with tck_p (BSCAN/IJTAG TAP); jtag_tdo_o MUST NOT be conflated with tdo_p.",
-                "DFT-006 CLOSED (2026-12-18): 3 single-pulse patterns (1240, 3117, 4388) on jtag_tck_i Edge#2 (+315 ns) are confirmed intentional in Tessent PatDB (pat1240/3117/4388.ascii) and 4735/4735 .0.vec post-shift bijection; do NOT add a 2nd pulse.",
+                "DFT-006 ARCHIVED EXCERPTS VERIFIED: 3 single-pulse patterns (1240, 3117, 4388) on jtag_tck_i Edge#2 (+315 ns) are consistent with archived Tessent PatDB excerpts and 4735/4735 .0.vec post-shift bijection; do NOT add a 2nd pulse.",
             ],
         },
     }
     (out_dir / "waveform_and_clock_spec.json").write_text(json.dumps(wf_spec, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
-    # Write sample_manifest.json
+    samples = {}
+    for profile, path in (("stuck_3", stil_3), ("stuck_64", stil_64), ("stuck_full", stil_full_stuck)):
+        report = reports[profile]
+        counts = report["counts"]
+        sample = {"stil_path": str(path), "stil_sha256": report["input_sha256"],
+                  "data_patterns": counts["data_patterns"], "tester_cycles": counts["tester_cycles"],
+                  "counts": counts, "anchors_unused4_o": report["anchors"]}
+        if profile in refs:
+            sample["gate_replay_evidence"] = evidence[profile]
+            sample["dft005_source_refs"] = refs[profile]
+        samples[profile] = sample
     sample_manifest = {
         "v93000_offline_compile_status": "NOT_RUN_PENDING_SITE_SMARTEST8",
-        "silicon_available": False,
+        "hardware_validated": False,
         "mainline_gate_netlist": {"path": str(vg_main), "sha256": sha256_file(vg_main)},
         "recommended_bringup_order": ["stuck_3", "stuck_64"],
-        "samples": {
-            "stuck_3": {
-                "role": "Stage-1 minimal STIL format & single-pin (unused4_o) bringup sample (NOT dual-domain OCC signoff)",
-                "stil_path": str(stil_3),
-                "stil_sha256": rep_3["input_sha256"],
-                "counts": rep_3["counts"],
-                "anchors_unused4_o": rep_3["anchors"],
-                "gate_replay_evidence": {"source": "dft93k_01/replay.log", "questa_errors": 0, "occ_slow_captures": [3, 0], "outer_rc": 1, "note": "2nd clock domain absent in 0..2 slice; rc=1 preserved honestly"},
-                "dft005_source_refs": {
-                    "single": "work/DFT-005/run_20261218/src_stuck_3_single.csv",
-                    "all_po": "work/DFT-005/run_20261218/src_stuck_3_all_po.csv",
-                    "po_gpio_clocks": "work/DFT-005/run_20261218/src_stuck_3_po_gpio_clocks.csv",
-                },
-            },
-            "stuck_64": {
-                "role": "Stage-2 dual-domain OCC regression sample (0..63 + 37 chain tests)",
-                "stil_path": str(stil_64),
-                "stil_sha256": rep_64["input_sha256"],
-                "counts": rep_64["counts"],
-                "anchors_unused4_o": rep_64["anchors"],
-                "gate_replay_evidence": {"source": "dft93k_02/serial.log", "questa_errors": 0, "occ_slow_captures": [62, 2], "serial_rc": 0, "marker": "OCC_MONITOR_PASSED"},
-                "dft005_source_refs": {
-                    "single": "work/DFT-005/run_20261218/src_stuck_64_single.csv",
-                    "all_po": "work/DFT-005/run_20261218/src_stuck_64_all_po.csv",
-                },
-            },
-            "stuck_full": {
-                "role": "Full 2nd-round stuck-at baseline (do NOT truncate to fabricate smaller slices)",
-                "stil_path": str(stil_full_stuck),
-                "stil_sha256": sha256_file(stil_full_stuck),
-                "data_patterns": 1289,
-                "tester_cycles": 138341,
-            },
-        },
+        "samples": samples, "required_pin_scope": "all_63", "postshift": pulse,
+        "verified_baseline_files": hashes, "mainline_synth": timing,
         "four_layer_acceptance_matrix": {
-            "layer1_functional_and_dft_simulation": "PASSED_ON_MAINLINE_EVIDENCE (12 main transcripts + 4 ATPG sets + 64-pat serial OCC_MONITOR_PASSED; 3-pat dual-domain rc=1 preserved)",
-            "layer2_static_timing_and_physical_signoff": "OPEN_NOT_CONVERGED (clk_i -576.31ns pre-layout 500k wireload; 37 in / 40 out board budget gaps; ECO +1741 bufs awaiting fault re-grade)",
-            "layer3_v93000_conversion_and_smartest8_offline_compile": "NOT_STARTED_PENDING_SITE_TOOLS (offline source refs & cycle_compare.py ready; awaiting SmarTest 8 version, converter, pin/level spec)",
-            "layer4_hardware_poweron_and_silicon_test": "NOT_APPLICABLE_NO_SILICON (no physical chip/wafer or hardware authorization)",
+            "layer1_functional_and_dft_simulation": "ARCHIVED_BASELINE_CHECKED; see gate_replay_evidence",
+            "layer2_static_timing_and_physical_signoff": "OPEN_NOT_CONVERGED; second-round baseline only",
+            "layer3_v93000_conversion_and_smartest8_offline_compile": "PENDING_REAL_CONVERTER",
+            "layer4_hardware_poweron_and_silicon_test": "NOT_RUN",
         },
     }
     (out_dir / "sample_manifest.json").write_text(json.dumps(sample_manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -237,7 +236,7 @@ def main() -> int:
 | 验收层 | 当前状态 | 依据 / 缺口 |
 |---|---|---|
 | 1. 功能与 DFT 门级仿真 | **已有主线证据通过** | 12 份主流程 transcript 零错；64 条固定样本 `serial.rc=0`（`OCC_MONITOR_PASSED`，慢捕获 62/2）；3 条样本保留 `replay.rc=1`（3/0） |
-| 2. 静态时序与物理签核 | **未收敛（OPEN）** | 综合主时钟 `-576.31 ns`（典型库+500k 线负载）；缺 37 输入 / 40 输出板级预算；ECO 候选（+1,741 缓冲）待 Linux 故障重评 |
+| 2. 静态时序与物理签核 | **未收敛（OPEN）** | 综合主时钟 `-576.31 ns`（典型库+500k 线负载）；缺 37 输入 / 40 输出板级预算；ECO 重评另有独立归档，不与主线混用 |
 | 3. 93K 向量转换与 SmarTest 8 离线编译 | **未运行（待现场资源）** | 源端 3 条 / 64 条参考表及 `cycle_compare.py` 已就绪；缺授权 SmarTest 8 环境与转换器导出表 |
 | 4. 真实硬件与硅片测试 | **未开展（无实体芯片）** | 无对应版次硅片/负载板，且无硬件上电授权 |
 
@@ -248,19 +247,19 @@ def main() -> int:
 3. **安全电平与上电序列**：器件供电轨、安全 `VIH/VIL/VOH/VOL/VT` 限值、复位顺序、是否允许先用回环板核对波形（回环通过仅证机台输出波形，不代表 Croc 硅片通过）。
 4. **负载板延时预算**：32 根 `gpio0_io..31_io` 与 8 根常规外部输出的实际板级延时预算（供 DFT-007 `board_io_budget_template.tcl` 回填）。
 
-## 3. 拿到 SmarTest 8 转换输出后的两步离线验收流
+## 3. 两个样本分别做 63 脚比对
 
-1. **Stage 1（3 条固定故障最小样本，`stuck_3`，4,428 拍）**：
-   - 输入：`xiazai/dft_examples_pr/DFT工程/DFT-002/croc_chip_stuck.stil`（SHA-256 `c224be17...64524`）。
-   - 用现场转换器转换并编译，保存转换命令、站点版本、告警与构建日志。
-   - 将转换器导出的可读向量/展开表转为 `rle_target_csv` 或 `canonical_csv`（标记 `data_origin="target_converter_export"`），运行：
-     `python -B -X utf8 repo/1.croc_soc_mbist_edt_flat/checks/cycle_compare.py compare --source-csv work/DFT-005/run_20261218/src_stuck_3_single.csv --source-meta work/DFT-005/run_20261218/src_stuck_3_single.meta.json --target-csv <target.csv> --target-meta <target.meta.json> --json-out <out.json>`
-   - 先核 `unused4_o`（首比 `cycle0=204 L @ 10ns`，末比 `cycle0=4412 H @ 10ns`，末次卸载 `4326..4427`），通过后再核 `all_po`（12 引脚）和 `po_gpio_clocks`（49 引脚），要求 `diffs=0`、`unresolved=0`。
-2. **Stage 2（64 条双域回归样本，`stuck_64`，10,772 拍）**：
-   - 输入：`dft93k_02/run/5.generate_atpg_patterns/patterns/croc_chip_stuck.stil`（SHA-256 `33ec1dba...a02c7f`）。
-   - 同流程转换、编译并逐拍对比 `src_stuck_64_single.csv` 与 `src_stuck_64_all_po.csv`（首比 `cycle0=204 L`，末比 `cycle0=10756 L`，末次卸载 `10670..10771`）。
-3. **过渡故障准入门槛（暂缓转换）**：
-   - DFT-006 三处单沿（`1240/3117/4388`）已由 Tessent PatDB 证实为原生设计意图（已关闭，勿补脉冲）；剩余准入前提为明确 93K 上 `clk_i`（10 ns）与 `jtag_tck_i`（100 ns）两路快时钟的发生与同步机制，方可推进过渡向量离线编译。
+先 stuck_3，再 stuck_64。输入和哈希见 sample_manifest.json。源端元数据中的 ref_file 须指向可用的原始 STIL，搬迁时仅调整路径并复核指纹。工具在比对前会从 STIL 重建源表。单脚、12 脚和 49 脚只用于诊断。真实转换数据需要留存站点版本、命令、编译日志和原始导出文件。
+
+目标 meta.json 必须声明 schema_version=croc-dft005-v1、data_origin=target_converter_export、is_synthetic=false、profile、derived_from_source_ref_sha256（源 STIL）、csv_sha256（目标文件）、pins、pin_count。canonical_csv 格式填写 format、total_cycles 和 total_rows。rle_target_csv 填写 format、compressed_vectors 和 expanded_cycles。必须填写 ref_file（可读的转换器原始导出路径）和 ref_sha256，程序将重新核对其摘要。
+
+在检查器目录运行，将路径改为实际输入，64 条时同步替换四个输入路径及输出名。
+
+    python -B -X utf8 cycle_compare.py compare --source-csv src_stuck_3_all_63.csv --source-meta src_stuck_3_all_63.meta.json --target-csv target3.csv --target-meta target3.meta.json --json-out compare3.json
+
+3 条 4428 拍 / 278964 行，64 条 10772 拍 / 678636 行（展开后）。两次均要求 rc=0、all_63_checked=true、diagnostic_only=false、summary.total_diffs=0、summary.unresolved_count=0。逐拍一致只说明两张表在已定义字段上一致，需另外核实转换器来源、编译和板级参数。
+
+过渡向量仍待 10 ns / 100 ns 时钟发生与同步方案。三条单沿见 postshift，勿补脉冲。
 """
     (out_dir / "site_intake_checklist.md").write_text(checklist, encoding="utf-8")
 
@@ -269,7 +268,31 @@ def main() -> int:
     lines = [f"{sha256_file(p)}  {p.name}" for p in bundle_files]
     (out_dir / "BUNDLE_SHA256.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
-    print(f"DFT-008 PREP BUNDLE READY (OFFLINE PRE-CONVERSION ONLY): {len(bundle_files)} files in {out_dir}")
+    return len(bundle_files)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--pkg-root", type=Path)
+    parser.add_argument("--out-dir", type=Path, required=True)
+    args = parser.parse_args()
+    out = args.out_dir.resolve()
+    try:
+        root = package_root(args.pkg_root)
+        if out.exists() and any(out.iterdir()):
+            raise ValueError("choose a new --out-dir to preserve prior evidence")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=out.parent) as staging:
+            bundle = Path(staging) / "bundle"
+            bundle.mkdir()
+            count = build(root, bundle)
+            if out.exists():
+                out.rmdir()
+            bundle.rename(out)
+    except (OSError, ValueError, KeyError, IndexError, spt.StilError) as exc:
+        print(f"PREP_FAILED: {exc}", file=sys.stderr)
+        return 1
+    print(f"DFT-008 PREP BUNDLE READY (OFFLINE PRE-CONVERSION ONLY): {count} files in {out}")
     return 0
 
 

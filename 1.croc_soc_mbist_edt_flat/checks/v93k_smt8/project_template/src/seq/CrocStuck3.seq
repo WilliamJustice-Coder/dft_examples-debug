@@ -1,0 +1,5 @@
+sequence CrocStuck3 {
+    sequential {
+        patternCall pattern.croc_chip_stuck;
+    }
+}

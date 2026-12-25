@@ -1,0 +1,266 @@
+/**
+ * Croc SoC Example 1 - SmarTest 8.7.4.1 NO_POWER_SAFE Digital-Only DUT Board
+ *   - Digital (63 pins): PS5000 (HD8x32), pogoblocks 210/610/214/614
+ *   - Power rails intentionally OMITTED for NO_POWER_SAFE digital dry-run
+ *     (eliminates XPS256 / DC_EK751_FG license checkout during measurement Bind
+ *      and guarantees zero DPS instrument allocation).
+ * WARNING: DRY-RUN / OFFLINE CHANNEL ASSIGNMENT ONLY.
+ *          NOT A PHYSICAL LOADBOARD PINOUT. DO NOT APPLY POWER ON REAL HARDWARE.
+ */
+dutboard CrocBoard {
+    sites = 1;
+
+    // --- Digital Signal Pins (PS5000, slot 103, pogoblocks 210/610/214/614) ---
+    // [00] In    | input_time_gen_0 | SOC_FAST_CLOCK_10NS (omitted in transition STIL; free-running/OCC fast clock)
+    signal clk_i {
+        site 1 { pogo = 21001; }
+    }
+    // [01] In    | input_time_gen_0 | SOC_ASYNC_RESET_N
+    signal rst_ni {
+        site 1 { pogo = 21002; }
+    }
+    // [02] In    | input_time_gen_0 | SOC_REF_CLOCK_INPUT
+    signal ref_clk_i {
+        site 1 { pogo = 21003; }
+    }
+    // [03] In    | input_time_gen_0 | SOC_DEBUG_JTAG_CLOCK_100NS (distinct from BSCAN tck_p; omitted in transition STIL)
+    signal jtag_tck_i {
+        site 1 { pogo = 21004; }
+    }
+    // [04] In    | input_time_gen_0 | SOC_DEBUG_JTAG_TRST_N
+    signal jtag_trst_ni {
+        site 1 { pogo = 21005; }
+    }
+    // [05] In    | input_time_gen_0 | SOC_DEBUG_JTAG_TMS
+    signal jtag_tms_i {
+        site 1 { pogo = 21006; }
+    }
+    // [06] In    | input_time_gen_0 | SOC_DEBUG_JTAG_TDI
+    signal jtag_tdi_i {
+        site 1 { pogo = 21007; }
+    }
+    // [07] In    | input_time_gen_0 | SOC_UART_RX
+    signal uart_rx_i {
+        site 1 { pogo = 21008; }
+    }
+    // [08] In    | input_time_gen_0 | SOC_CORE_FETCH_EN
+    signal fetch_en_i {
+        site 1 { pogo = 21009; }
+    }
+    // [09] In    | input_time_gen_0 | DFT_SCAN_EN (scan_en)
+    signal unused0_i {
+        site 1 { pogo = 21010; }
+    }
+    // [10] In    | input_time_gen_0 | DFT_EDT_UPDATE (edt_update)
+    signal unused1_i {
+        site 1 { pogo = 21011; }
+    }
+    // [11] In    | input_time_gen_1 | DFT_TEST_CLOCK (ScanMasterClock, input_time_gen_1 20ns-30ns pulse)
+    signal unused2_i {
+        site 1 { pogo = 21012; }
+    }
+    // [12] In    | input_time_gen_0 | DFT_EDT_CH1_SCAN_IN (paired with unused4_o, ScanLength=102)
+    signal unused3_i {
+        site 1 { pogo = 21013; }
+    }
+    // [13] In    | input_time_gen_0 | DFT_EDT_CH2_SCAN_IN (paired with unused5_o, ScanLength=102)
+    signal unused4_i {
+        site 1 { pogo = 21014; }
+    }
+    // [14] In    | input_time_gen_0 | DFT_EDT_CH3_SCAN_IN (paired with unused6_o, ScanLength=102)
+    signal unused5_i {
+        site 1 { pogo = 21015; }
+    }
+    // [15] In    | input_time_gen_0 | BSCAN_IJTAG_TAP_TMS
+    signal tms_p {
+        site 1 { pogo = 21016; }
+    }
+    // [16] In    | input_time_gen_0 | BSCAN_IJTAG_TAP_TRST
+    signal trst_p {
+        site 1 { pogo = 61001; }
+    }
+    // [17] In    | input_time_gen_0 | BSCAN_IJTAG_TAP_TDI
+    signal tdi_p {
+        site 1 { pogo = 61002; }
+    }
+    // [18] In    | input_time_gen_1 | BSCAN_IJTAG_TAP_TCK (distinct from jtag_tck_i, input_time_gen_1 20ns-30ns pulse)
+    signal tck_p {
+        site 1 { pogo = 61003; }
+    }
+    // [19] Out   | output_time_gen_0 | SOC_DEBUG_JTAG_TDO (distinct from BSCAN tdo_p; omitted in transition STIL)
+    signal jtag_tdo_o {
+        site 1 { pogo = 61004; }
+    }
+    // [20] Out   | output_time_gen_0 | SOC_UART_TX (omitted in transition STIL)
+    signal uart_tx_o {
+        site 1 { pogo = 61005; }
+    }
+    // [21] Out   | output_time_gen_0 | SOC_STATUS_OUT (omitted in transition STIL)
+    signal status_o {
+        site 1 { pogo = 61006; }
+    }
+    // [22] Out   | output_time_gen_0 | SOC_EXTERNAL_OUTPUT (omitted in transition STIL)
+    signal unused0_o {
+        site 1 { pogo = 61007; }
+    }
+    // [23] Out   | output_time_gen_0 | SOC_EXTERNAL_OUTPUT (omitted in transition STIL)
+    signal unused1_o {
+        site 1 { pogo = 61008; }
+    }
+    // [24] Out   | output_time_gen_0 | SOC_EXTERNAL_OUTPUT (omitted in transition STIL)
+    signal unused2_o {
+        site 1 { pogo = 61009; }
+    }
+    // [25] Out   | output_time_gen_0 | SOC_EXTERNAL_OUTPUT (omitted in transition STIL)
+    signal unused3_o {
+        site 1 { pogo = 61010; }
+    }
+    // [26] Out   | output_time_gen_0 | DFT_EDT_CH1_SCAN_OUT (primary P0 compare pin, output_time_gen_0 @ 10ns)
+    signal unused4_o {
+        site 1 { pogo = 61011; }
+    }
+    // [27] Out   | output_time_gen_0 | DFT_EDT_CH2_SCAN_OUT (output_time_gen_0 @ 10ns)
+    signal unused5_o {
+        site 1 { pogo = 61012; }
+    }
+    // [28] Out   | output_time_gen_0 | DFT_EDT_CH3_SCAN_OUT (output_time_gen_0 @ 10ns)
+    signal unused6_o {
+        site 1 { pogo = 61013; }
+    }
+    // [29] Out   | output_time_gen_0 | SOC_EXTERNAL_OUTPUT (omitted in transition STIL)
+    signal unused7_o {
+        site 1 { pogo = 61014; }
+    }
+    // [30] Out   | output_time_gen_1 | BSCAN_IJTAG_TAP_TDO (distinct from jtag_tdo_o, output_time_gen_1 @ 29ns)
+    signal tdo_p {
+        site 1 { pogo = 61015; }
+    }
+    // [31] InOut | _bidi_ | SOC_GPIO_BIDI (output_pad_disable=1 during ATPG; tester drives 0/1 in capture, X in shift)
+    signal gpio0_io {
+        site 1 { pogo = 61016; }
+    }
+    // [32] InOut | _bidi_ | SOC_GPIO_BIDI (output_pad_disable=1 during ATPG; tester drives 0/1 in capture, X in shift)
+    signal gpio1_io {
+        site 1 { pogo = 21401; }
+    }
+    // [33] InOut | _bidi_ | SOC_GPIO_BIDI (output_pad_disable=1 during ATPG; tester drives 0/1 in capture, X in shift)
+    signal gpio2_io {
+        site 1 { pogo = 21402; }
+    }
+    // [34] InOut | _bidi_ | SOC_GPIO_BIDI (output_pad_disable=1 during ATPG; tester drives 0/1 in capture, X in shift)
+    signal gpio3_io {
+        site 1 { pogo = 21403; }
+    }
+    // [35] InOut | _bidi_ | SOC_GPIO_BIDI (output_pad_disable=1 during ATPG; tester drives 0/1 in capture, X in shift)
+    signal gpio4_io {
+        site 1 { pogo = 21404; }
+    }
+    // [36] InOut | _bidi_ | SOC_GPIO_BIDI (output_pad_disable=1 during ATPG; tester drives 0/1 in capture, X in shift)
+    signal gpio5_io {
+        site 1 { pogo = 21405; }
+    }
+    // [37] InOut | _bidi_ | SOC_GPIO_BIDI (output_pad_disable=1 during ATPG; tester drives 0/1 in capture, X in shift)
+    signal gpio6_io {
+        site 1 { pogo = 21406; }
+    }
+    // [38] InOut | _bidi_ | SOC_GPIO_BIDI (output_pad_disable=1 during ATPG; tester drives 0/1 in capture, X in shift)
+    signal gpio7_io {
+        site 1 { pogo = 21407; }
+    }
+    // [39] InOut | _bidi_ | SOC_GPIO_BIDI (output_pad_disable=1 during ATPG; tester drives 0/1 in capture, X in shift)
+    signal gpio8_io {
+        site 1 { pogo = 21408; }
+    }
+    // [40] InOut | _bidi_ | SOC_GPIO_BIDI (output_pad_disable=1 during ATPG; tester drives 0/1 in capture, X in shift)
+    signal gpio9_io {
+        site 1 { pogo = 21409; }
+    }
+    // [41] InOut | _bidi_ | SOC_GPIO_BIDI (output_pad_disable=1 during ATPG; tester drives 0/1 in capture, X in shift)
+    signal gpio10_io {
+        site 1 { pogo = 21410; }
+    }
+    // [42] InOut | _bidi_ | SOC_GPIO_BIDI (output_pad_disable=1 during ATPG; tester drives 0/1 in capture, X in shift)
+    signal gpio11_io {
+        site 1 { pogo = 21411; }
+    }
+    // [43] InOut | _bidi_ | SOC_GPIO_BIDI (output_pad_disable=1 during ATPG; tester drives 0/1 in capture, X in shift)
+    signal gpio12_io {
+        site 1 { pogo = 21412; }
+    }
+    // [44] InOut | _bidi_ | SOC_GPIO_BIDI (output_pad_disable=1 during ATPG; tester drives 0/1 in capture, X in shift)
+    signal gpio13_io {
+        site 1 { pogo = 21413; }
+    }
+    // [45] InOut | _bidi_ | SOC_GPIO_BIDI (output_pad_disable=1 during ATPG; tester drives 0/1 in capture, X in shift)
+    signal gpio14_io {
+        site 1 { pogo = 21414; }
+    }
+    // [46] InOut | _bidi_ | SOC_GPIO_BIDI (output_pad_disable=1 during ATPG; tester drives 0/1 in capture, X in shift)
+    signal gpio15_io {
+        site 1 { pogo = 21415; }
+    }
+    // [47] InOut | _bidi_ | SOC_GPIO_BIDI (output_pad_disable=1 during ATPG; tester drives 0/1 in capture, X in shift)
+    signal gpio16_io {
+        site 1 { pogo = 21416; }
+    }
+    // [48] InOut | _bidi_ | SOC_GPIO_BIDI (output_pad_disable=1 during ATPG; tester drives 0/1 in capture, X in shift)
+    signal gpio17_io {
+        site 1 { pogo = 61401; }
+    }
+    // [49] InOut | _bidi_ | SOC_GPIO_BIDI (output_pad_disable=1 during ATPG; tester drives 0/1 in capture, X in shift)
+    signal gpio18_io {
+        site 1 { pogo = 61402; }
+    }
+    // [50] InOut | _bidi_ | SOC_GPIO_BIDI (output_pad_disable=1 during ATPG; tester drives 0/1 in capture, X in shift)
+    signal gpio19_io {
+        site 1 { pogo = 61403; }
+    }
+    // [51] InOut | _bidi_ | SOC_GPIO_BIDI (output_pad_disable=1 during ATPG; tester drives 0/1 in capture, X in shift)
+    signal gpio20_io {
+        site 1 { pogo = 61404; }
+    }
+    // [52] InOut | _bidi_ | SOC_GPIO_BIDI (output_pad_disable=1 during ATPG; tester drives 0/1 in capture, X in shift)
+    signal gpio21_io {
+        site 1 { pogo = 61405; }
+    }
+    // [53] InOut | _bidi_ | SOC_GPIO_BIDI (output_pad_disable=1 during ATPG; tester drives 0/1 in capture, X in shift)
+    signal gpio22_io {
+        site 1 { pogo = 61406; }
+    }
+    // [54] InOut | _bidi_ | SOC_GPIO_BIDI (output_pad_disable=1 during ATPG; tester drives 0/1 in capture, X in shift)
+    signal gpio23_io {
+        site 1 { pogo = 61407; }
+    }
+    // [55] InOut | _bidi_ | SOC_GPIO_BIDI (output_pad_disable=1 during ATPG; tester drives 0/1 in capture, X in shift)
+    signal gpio24_io {
+        site 1 { pogo = 61408; }
+    }
+    // [56] InOut | _bidi_ | SOC_GPIO_BIDI (output_pad_disable=1 during ATPG; tester drives 0/1 in capture, X in shift)
+    signal gpio25_io {
+        site 1 { pogo = 61409; }
+    }
+    // [57] InOut | _bidi_ | SOC_GPIO_BIDI (output_pad_disable=1 during ATPG; tester drives 0/1 in capture, X in shift)
+    signal gpio26_io {
+        site 1 { pogo = 61410; }
+    }
+    // [58] InOut | _bidi_ | SOC_GPIO_BIDI (output_pad_disable=1 during ATPG; tester drives 0/1 in capture, X in shift)
+    signal gpio27_io {
+        site 1 { pogo = 61411; }
+    }
+    // [59] InOut | _bidi_ | SOC_GPIO_BIDI (output_pad_disable=1 during ATPG; tester drives 0/1 in capture, X in shift)
+    signal gpio28_io {
+        site 1 { pogo = 61412; }
+    }
+    // [60] InOut | _bidi_ | SOC_GPIO_BIDI (output_pad_disable=1 during ATPG; tester drives 0/1 in capture, X in shift)
+    signal gpio29_io {
+        site 1 { pogo = 61413; }
+    }
+    // [61] InOut | _bidi_ | SOC_GPIO_BIDI (output_pad_disable=1 during ATPG; tester drives 0/1 in capture, X in shift)
+    signal gpio30_io {
+        site 1 { pogo = 61414; }
+    }
+    // [62] InOut | _bidi_ | SOC_GPIO_BIDI (output_pad_disable=1 during ATPG; tester drives 0/1 in capture, X in shift)
+    signal gpio31_io {
+        site 1 { pogo = 61415; }
+    }
+}
