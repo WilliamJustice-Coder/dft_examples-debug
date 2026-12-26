@@ -1,0 +1,16 @@
+/**
+ * Opt-7 6x6 EDT NO_POWER_SAFE dry-run testprogram with full 47023-cycle croc_reordered_stuck.pat
+ * (37 chain patterns + 957 data patterns, ScanLength=45, 6x6 EDT + physical scan-reordered netlist).
+ * Zero DPS rails in CrocBoard.dbd; all digital pins strictly DISCONNECTED in CrocLevelSafeDryRun.spec.
+ */
+testprogram CrocStuckOpt7DryRun {
+    dutboard = common.CrocBoard;
+
+    testflow PreBind {
+        flow = flows.CrocPreBind;
+    }
+
+    testflow Main {
+        flow = flows.CrocStuckOpt7DryRunMain;
+    }
+}

@@ -53,8 +53,10 @@ def render(node):
 def endpoint(node):
     if isinstance(node, str) and node:
         return node
-    if (isinstance(node, list) and len(node) == 2 and node[0] in ("posedge", "negedge")
-            and isinstance(node[1], str)):
+    if isinstance(node, list) and len(node) == 2 and node[0] in ("posedge", "negedge") and isinstance(node[1], str):
+        return render(node)
+    if isinstance(node, list) and len(node) == 3 and node[0] == "COND":
+        endpoint(node[2])
         return render(node)
     raise ValueError(f"unsupported timing condition: {render(node)}")
 
@@ -102,14 +104,22 @@ def merge_sdf_text(text):
             stats[kind.lower() + "_in"] += 1
         out = []
         for (data, clk), pair in checks.items():
-            if len(pair) != 2:
+            if len(pair) == 2:
+                out.append(f"(SETUPHOLD {data} {clk} {pair['SETUP']} {pair['HOLD']})")
+                stats["merged_setuphold"] += 1
+            elif "HOLD" in pair and len(pair) == 1:
+                # Preserve standalone latch/async HOLD checks (e.g. sg13g2_dllr_1 RESET_B vs GATE_N)
+                out.append(f"(HOLD {data} {clk} {pair['HOLD']})")
+                stats["unmatched_hold"] += 1
+            else:
                 raise ValueError(f"unpaired {list(pair)} in block {stats['blocks']}: {data} {clk}")
-            out.append(f"(SETUPHOLD {data} {clk} {pair['SETUP']} {pair['HOLD']})")
-            stats["merged_setuphold"] += 1
         result.append(text[cursor:start])
         result.append("(TIMINGCHECK\n    " + "\n    ".join(out + other) + "\n)")
         cursor = end
-    if not (stats["setup_in"] == stats["hold_in"] == stats["merged_setuphold"] > 0):
+    if not (
+        stats["setup_in"] == stats["merged_setuphold"] > 0
+        and stats["hold_in"] == stats["merged_setuphold"] + stats["unmatched_hold"]
+    ):
         raise ValueError("no complete SETUP/HOLD pairs, or constraint counts disagree")
     result.append(text[cursor:])
     return "".join(result), stats

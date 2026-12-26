@@ -41,6 +41,8 @@ LOCKED_PROFILES: dict[str, dict[str, object]] = {
         "npat": 3,
         "nvec": 186,
         "ncyc": 4428,
+        "scan_len": 102,
+        "nchannels": 3,
     },
     "stuck_64": {
         "stil_sha256": "33ec1dba6bf4f98ffd4a9cc3bcffa7c5194da04f5cf756b098a40596fba02c7f",
@@ -48,6 +50,8 @@ LOCKED_PROFILES: dict[str, dict[str, object]] = {
         "npat": 64,
         "nvec": 369,
         "ncyc": 10772,
+        "scan_len": 102,
+        "nchannels": 3,
     },
     "stuck_full": {
         "stil_sha256": "1b71799ebd183672f9e02bb9558d8e88b453b68d7b5da45546a16eb950677bf5",
@@ -55,10 +59,30 @@ LOCKED_PROFILES: dict[str, dict[str, object]] = {
         "npat": 1289,
         "nvec": 4213,
         "ncyc": 138341,
+        "scan_len": 102,
+        "nchannels": 3,
+    },
+    "opt7_stuck_full": {
+        "stil_sha256": "2aa269e77c2722a5aa83703ed64037976d2efe8da5477507ddc745b0751e052d",
+        "nchain": 37,
+        "npat": 929,
+        "nvec": 3104,
+        "ncyc": 45696,
+        "scan_len": 45,
+        "nchannels": 6,
+    },
+    "opt7_reordered_stuck_full": {
+        "stil_sha256": "1956513ee0c6bc180a45851c12a7e1e54268de839befbd3f95c8c58439b57e70",
+        "nchain": 37,
+        "npat": 957,
+        "nvec": 3199,
+        "ncyc": 47023,
+        "scan_len": 45,
+        "nchannels": 6,
     },
 }
 
-# Exact macro shift channel names -> real pin names
+# Default 3x3 macro shift channel names -> real pin names (overridden dynamically when SignalGroups declares ScanIn/ScanOut)
 SHIFT_MAP = {
     "_edt_croc_chip_rtl2_tessent_edt_c1_inst__edt_block_channel1_unused3_i_": "unused3_i",
     "_edt_croc_chip_rtl2_tessent_edt_c1_inst__edt_block_channel1_unused4_o_": "unused4_o",
@@ -67,6 +91,10 @@ SHIFT_MAP = {
     "_edt_croc_chip_rtl2_tessent_edt_c1_inst__edt_block_channel3_unused5_i_": "unused5_i",
     "_edt_croc_chip_rtl2_tessent_edt_c1_inst__edt_block_channel3_unused6_o_": "unused6_o",
 }
+
+RE_SCAN_GRP = re.compile(
+    r'"([^"]+)"\s*=\s*\'\s*"([^"]+)"\s*\'\s*\{\s*(ScanIn|ScanOut)\s+(\d+)\s*;\s*\}'
+)
 
 VALID_INPUT_SYMS = set("01")
 VALID_OUTPUT_SYMS = set("LHXT")
@@ -225,6 +253,32 @@ def parse_stil(
     if len(groups["_pi_"]) != 19 or len(groups["_po_"]) != 12 or len(groups["_bidi_"]) != 32:
         die(f"Unexpected group widths: pi={len(groups['_pi_'])}, po={len(groups['_po_'])}, bidi={len(groups['_bidi_'])}")
 
+    # Dynamically extract EDT scan channel mapping & ScanLength from SignalGroups (supports both 3x3 and 6x6!)
+    shift_map: dict[str, str] = {}
+    scan_lens: set[int] = set()
+    for m in RE_SCAN_GRP.finditer(sg_blk):
+        grp_name, pin_name, kind, slen_s = m.groups()
+        if pin_name not in sig_dir:
+            die(f"Scan group {grp_name} references unknown signal {pin_name}")
+        shift_map[grp_name] = pin_name
+        scan_lens.add(int(slen_s))
+    if shift_map:
+        if len(scan_lens) != 1:
+            die(f"Inconsistent ScanLength values across EDT channels: {scan_lens}")
+        scan_len = next(iter(scan_lens))
+    else:
+        shift_map = dict(SHIFT_MAP)
+        scan_len = SCAN_LEN
+
+    if resolved_profile in LOCKED_PROFILES:
+        spec = LOCKED_PROFILES[resolved_profile]
+        if scan_len != spec["scan_len"] or len(shift_map) != 2 * int(spec["nchannels"]):
+            die(
+                f"EDT geometry mismatch for locked profile {resolved_profile}: "
+                f"scan_len={scan_len} (expected {spec['scan_len']}), "
+                f"shift_pins={len(shift_map)} (expected {2 * int(spec['nchannels'])})"
+            )
+
     # 3. Verify WaveformTable tset_gen_tp1
     wt_names = set(re.findall(r'WaveformTable\s+"?(\w+)"?\s*\{', txt))
     if wt_names != {TSET}:
@@ -333,18 +387,18 @@ def parse_stil(
             shift_data: dict[str, list[str]] = {}
             for am in RE_MAC_ASSIGN.finditer(body):
                 lhs = am.group(1)
-                if lhs not in SHIFT_MAP:
+                if lhs not in shift_map:
                     die(f"Unexpected Macro argument {lhs!r}")
                 vals = expand_rle(am.group(2))
-                if len(vals) != SCAN_LEN:
-                    die(f"Macro width mismatch on {lhs}: got {len(vals)}, expected {SCAN_LEN}")
-                shift_data[SHIFT_MAP[lhs]] = vals
-            if set(shift_data.keys()) != set(SHIFT_MAP.values()):
-                die(f"Macro missing channels: {set(SHIFT_MAP.values()) - set(shift_data.keys())}")
+                if len(vals) != scan_len:
+                    die(f"Macro width mismatch on {lhs}: got {len(vals)}, expected {scan_len}")
+                shift_data[shift_map[lhs]] = vals
+            if set(shift_data.keys()) != set(shift_map.values()):
+                die(f"Macro missing channels: {set(shift_map.values()) - set(shift_data.keys())}")
             rem = RE_MAC_ASSIGN_CLEAN.sub("", body).strip()
             if rem:
                 die(f"Unparsed token in Macro block: {rem!r}")
-            for bit in range(SCAN_LEN):
+            for bit in range(scan_len):
                 state["unused0_i"] = "1"
                 state["unused1_i"] = "0"
                 state["unused2_i"] = "1"
@@ -372,7 +426,7 @@ def parse_stil(
             f"expected >= {expected_chains + npat + 1} (load + unload)"
         )
     calc_vec = v_count + macro_count
-    calc_cyc = v_count + SCAN_LEN * macro_count
+    calc_cyc = v_count + scan_len * macro_count
     if calc_vec != nvec or calc_cyc != ncyc or len(cycles) != ncyc:
         die(
             f"Count mismatch: v={v_count}, macro={macro_count}, "
@@ -385,6 +439,8 @@ def parse_stil(
         "signals": signals,
         "sig_dir": sig_dir,
         "cycles": cycles,
+        "scan_len": scan_len,
+        "shift_channels": len(shift_map) // 2,
         "nchain": expected_chains,
         "npat": npat,
         "nvec": nvec,
@@ -534,7 +590,8 @@ def run_negative_tests(in_stil: str, pat_path: str, ref_parsed: dict, tmp_dir: s
     u4_idx = ref_parsed["signals"].index("unused4_o")
     base_lines = base_files["Vectors.vec"].decode("ascii").splitlines()
     ncyc = ref_parsed["ncyc"]
-    assert len(base_lines) == ncyc and ncyc > SCAN_LEN + 10
+    scan_len = int(ref_parsed.get("scan_len", SCAN_LEN))
+    assert len(base_lines) == ncyc and ncyc > scan_len + 10
 
     def write_mut(tag: str, sprg: bytes, vecs: list[str]) -> str:
         mp = os.path.join(tmp_dir, f"mut_{tag}.pat")
@@ -580,18 +637,18 @@ def run_negative_tests(in_stil: str, pat_path: str, ref_parsed: dict, tmp_dir: s
     }
     results.append({"test": f"mask_x_leak_cycle{x_cycle}_unused4_o", "caught": ok2, "detail": r2["first_diff"]})
 
-    # 3. Truncate final unload macro (ncyc -> ncyc - 102) AND update genVec to match (stealth .pat truncation!)
-    m3 = base_lines[:-SCAN_LEN]
+    # 3. Truncate final unload macro (ncyc -> ncyc - scan_len) AND update genVec to match (stealth .pat truncation!)
+    m3 = base_lines[:-scan_len]
     sprg3 = base_files["Program.sprg"].replace(
         f'value="{ncyc}"'.encode("ascii"),
-        f'value="{ncyc - SCAN_LEN}"'.encode("ascii"),
+        f'value="{ncyc - scan_len}"'.encode("ascii"),
     )
     mp3 = write_mut("truncate_tail", sprg3, m3)
     try:
         verify_pat_roundtrip(mp3, ref_parsed)
-        results.append({"test": "stealth_truncate_tail_102_pat", "caught": False, "detail": "MISSED"})
+        results.append({"test": f"stealth_truncate_tail_{scan_len}_pat", "caught": False, "detail": "MISSED"})
     except ValueError as exc:
-        results.append({"test": "stealth_truncate_tail_102_pat", "caught": True, "detail": str(exc)})
+        results.append({"test": f"stealth_truncate_tail_{scan_len}_pat", "caught": True, "detail": str(exc)})
 
     # 4. Shift all vectors by 1 cycle
     m4 = base_lines[1:] + [base_lines[0]]
@@ -607,7 +664,7 @@ def run_negative_tests(in_stil: str, pat_path: str, ref_parsed: dict, tmp_dir: s
     mut_stil = raw_stil[:last_macro_idx] + raw_stil[close_idx + 1 :]
     mut_stil = re.sub(
         r"Total count\s+Patterns:(\d+)\s+Vectors:(\d+)\s+TesterCycles:(\d+)",
-        f"Total count Patterns:{ref_parsed['npat']} Vectors:{ref_parsed['nvec'] - 1} TesterCycles:{ncyc - SCAN_LEN}",
+        f"Total count Patterns:{ref_parsed['npat']} Vectors:{ref_parsed['nvec'] - 1} TesterCycles:{ncyc - scan_len}",
         mut_stil,
     )
     mut_stil_path = os.path.join(tmp_dir, "mut_truncated_recounted.stil")
@@ -631,7 +688,11 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("in_stil")
     ap.add_argument("out_pat")
-    ap.add_argument("--profile", default="auto", choices=["auto", "stuck_3", "stuck_64", "stuck_full", "custom"])
+    ap.add_argument(
+        "--profile",
+        default="auto",
+        choices=["auto", "stuck_3", "stuck_64", "stuck_full", "opt7_stuck_full", "opt7_reordered_stuck_full", "custom"],
+    )
     ap.add_argument("--expected-patterns", type=int, default=None)
     ap.add_argument("--trace-csv", default=None)
     ap.add_argument("--report-json", default=None)

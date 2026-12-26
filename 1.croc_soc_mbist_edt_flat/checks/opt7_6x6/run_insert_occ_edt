@@ -1,0 +1,108 @@
+#! /bin/sh -f
+#\
+mkdir -p logfiles
+#\
+exec tessent -shell -log logfiles/$0.log -replace -dofile "$0"
+
+set PDK_ROOT ../../tech
+set design_name croc_chip
+set_context dft -rtl -design_id rtl2
+set_tsdb_output_directory ../tsdb_outdir
+
+read_design ${design_name} -design_id rtl1
+read_cell_library ${PDK_ROOT}/tessent/ihp-sg13g2_stdcell.tcelllib
+read_cell_library ${PDK_ROOT}/tessent/ihp-sg13g2_io.tcelllib
+set_design_sources -format tcd_memory -Y ${PDK_ROOT}/tessent/memories -extension tcd_memory
+read_verilog ${PDK_ROOT}/ihp-sg13g2/libs.ref/sg13g2_sram/t-verilog/*.v -exclude_from_file_dictionary -interface_only
+
+set_current_design ${design_name}
+
+add_dft_signals ltest_en
+add_dft_signals scan_en edt_update test_clock -source_node { unused0_i unused1_i unused2_i }
+add_dft_signals shift_capture_clock edt_clock -create_from_other_signals
+add_dft_signals edt_mode
+add_dft_signals int_ltest_en output_pad_disable
+add_dft_signals tck_occ_en
+add_dft_signals memory_bypass_en
+
+# Connect AuxEn of all 6 input and 6 output EDT channel pins to ltest_en
+foreach pin {unused3_i unused4_i unused5_i uart_rx_i fetch_en_i ref_clk_i} {
+  add_dft_control_points [get_auxiliary_pins $pin -enable -direction input] -dft_signal_source_name ltest_en
+}
+foreach pin {unused4_o unused5_o unused6_o unused7_o unused2_o unused3_o} {
+  add_dft_control_points [get_auxiliary_pins $pin -enable -direction output] -dft_signal_source_name ltest_en
+}
+
+set_dft_specification_requirements -logic_test on
+add_clocks jtag_tck_i -period 100ns
+check_design_rules
+
+set spec [create_dft_specification -sri_sib_list {occ edt}]
+read_config_data -in $spec -from_string {
+  OCC {
+    ijtag_host_interface : Sib(occ);
+  }
+}
+
+set id_clk_list [list \
+  clk2 jtag_tck_i \
+  clk_i clk_i \
+]
+foreach {id clk} $id_clk_list {
+  set occ [add_config_element OCC/Controller($id) -in $spec]
+  set_config_value clock_intercept_node -in $occ $clk
+}
+
+# Upgraded EDT: 6x6 channels, 200 short chains (range 25..40), hardware ShiftPowerOptions enabled!
+read_config_data -in $spec -from_string {
+   EDT {
+     ijtag_host_interface : Sib(edt);
+       Controller (c1) {
+         longest_chain_range : 25, 40;
+         scan_chain_count : 200;
+         input_channel_count : 6;
+         output_channel_count : 6;
+         ShiftPowerOptions {
+           present : on;
+           min_switching_threshold_percentage : 15;
+         }
+         Connections +{
+           EdtChannelsIn(1) {}
+           EdtChannelsIn(2) {}
+           EdtChannelsIn(3) {}
+           EdtChannelsIn(4) {}
+           EdtChannelsIn(5) {}
+           EdtChannelsIn(6) {}
+           EdtChannelsOut(1) {}
+           EdtChannelsOut(2) {}
+           EdtChannelsOut(3) {}
+           EdtChannelsOut(4) {}
+           EdtChannelsOut(5) {}
+           EdtChannelsOut(6) {}
+         }
+       }
+    }
+}
+
+set in_pins  {unused3_i unused4_i unused5_i uart_rx_i fetch_en_i ref_clk_i}
+set out_pins {unused4_o unused5_o unused6_o unused7_o unused2_o unused3_o}
+for {set i 1} {$i <= 6} {incr i} {
+  set ip [lindex $in_pins  [expr {$i - 1}]]
+  set op [lindex $out_pins [expr {$i - 1}]]
+  set_config_value port_pin_name -in $spec/EDT/Controller(c1)/Connections/EdtChannelsIn($i) \
+    [get_single_name [get_auxiliary_pins $ip -direction input]]
+  set_config_value port_pin_name -in $spec/EDT/Controller(c1)/Connections/EdtChannelsOut($i) \
+    [get_single_name [get_auxiliary_pins $op -direction output]]
+}
+
+report_config_data $spec
+process_dft_specification
+extract_icl
+write_design_import_script -use_relative_path_to . for_dc_synthesis_edt_occ.tcl -replace
+create_pattern_specification
+process_pattern_specification
+
+set_simulation_library_sources -v ${PDK_ROOT}/ihp-sg13g2/libs.ref/sg13g2_stdcell/verilog/sg13g2_stdcell.v -v ${PDK_ROOT}/ihp-sg13g2/libs.ref/sg13g2_io/verilog/sg13g2_io.v -v ${PDK_ROOT}/ihp-sg13g2/libs.ref/sg13g2_sram/t-verilog/*.v
+run_testbench_simulations
+check_testbench_simulations
+exit

@@ -15,9 +15,11 @@ When standalone CLI STIL importers (`stil2pat` / `vtran`) are unavailable on a w
 
 | Profile | Chain + Data Patterns | Vectors / TesterCycles | Total Pin Symbols (`63` pins) | Round-Trip & Dual-Parser Diffs | Corruption Traps Caught |
 |---|---|---:|---:|---:|---:|
-| `stuck_3` | `37 + 3` (`0..2`) | `186 / 4,428` | `278,964` | **`0`** (`trace.csv` `4,428/4,428` `0` diffs) | **`5 / 5`** |
-| `stuck_64` | `37 + 64` (`0..63`, dual-OCC) | `369 / 10,772` | `678,636` | **`0`** (`stil_pin_trace.py` `0` diffs) | **`5 / 5`** |
-| `stuck_full` | `37 + 1,289` (`0..1288`) | `4,213 / 138,341` | `8,715,483` | **`0`** (`stil_pin_trace.py` `0` diffs) | **`5 / 5`** |
+| `stuck_3` (`3×3`, Len=102) | `37 + 3` (`0..2`) | `186 / 4,428` | `278,964` | **`0`** (`trace.csv` `4,428/4,428` `0` diffs) | **`5 / 5`** |
+| `stuck_64` (`3×3`, Len=102) | `37 + 64` (`0..63`, dual-OCC) | `369 / 10,772` | `678,636` | **`0`** (`stil_pin_trace.py` `0` diffs) | **`5 / 5`** |
+| `stuck_full` (`3×3`, Len=102) | `37 + 1,289` (`0..1288`) | `4,213 / 138,341` | `8,715,483` | **`0`** (`stil_pin_trace.py` `0` diffs) | **`5 / 5`** |
+| `opt7_stuck_full` (`6×6`, Len=45) | `37 + 929` (`0..928`) | `3,104 / 45,696` (**`-67.0%`**) | `2,878,848` | **`0`** (`stil_pin_trace.py` `45,696/45,696` `0` diffs) | **`5 / 5`** |
+| `opt7_reordered_stuck_full` (`6×6` reordered, Len=45) | `37 + 957` (`0..956`) | `3,199 / 47,023` (**`-66.0%`**) | `2,962,449` | **`0`** (`stil_pin_trace.py` `47,023/47,023` `0` diffs) | **`5 / 5`** |
 
 The 5 automated negative tests verify 100% detection of: (1) single-cycle `H/L` compare flip, (2) masked `X` leaked to active `L` compare, (3) stealth `.pat` tail-unload truncation (`-102` cycles with matching `genVec` edit), (4) 1-cycle global vector shift, and (5) stealth STIL tail-unload truncation with rewritten `Total count` header.
 

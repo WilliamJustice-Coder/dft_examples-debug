@@ -1,0 +1,5 @@
+sequence CrocStuckOpt7 {
+    sequential {
+        patternCall pattern.croc_reordered_stuck;
+    }
+}

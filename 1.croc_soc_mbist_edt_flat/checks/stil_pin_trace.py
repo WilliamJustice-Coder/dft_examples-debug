@@ -48,6 +48,15 @@ EXPECTED_SCAN_CHAINS = [
     ("edt_croc_chip_rtl2_tessent_edt_c1_inst__edt_block_channel3", "unused5_i", "unused6_o"),
 ]
 
+EXPECTED_SCAN_CHAINS_6X6 = [
+    ("edt_croc_chip_rtl2_tessent_edt_c1_inst__edt_block_channel1", "unused3_i", "unused4_o"),
+    ("edt_croc_chip_rtl2_tessent_edt_c1_inst__edt_block_channel2", "unused4_i", "unused5_o"),
+    ("edt_croc_chip_rtl2_tessent_edt_c1_inst__edt_block_channel3", "unused5_i", "unused6_o"),
+    ("edt_croc_chip_rtl2_tessent_edt_c1_inst__edt_block_channel4", "uart_rx_i", "unused7_o"),
+    ("edt_croc_chip_rtl2_tessent_edt_c1_inst__edt_block_channel5", "fetch_en_i", "unused2_o"),
+    ("edt_croc_chip_rtl2_tessent_edt_c1_inst__edt_block_channel6", "ref_clk_i", "unused3_o"),
+]
+
 EXPECTED_CHANNEL_GROUPS = {
     "_edt_croc_chip_rtl2_tessent_edt_c1_inst__edt_block_channel1_unused3_i_": ("ScanIn", "unused3_i", 102),
     "_edt_croc_chip_rtl2_tessent_edt_c1_inst__edt_block_channel1_unused4_o_": ("ScanOut", "unused4_o", 102),
@@ -56,6 +65,26 @@ EXPECTED_CHANNEL_GROUPS = {
     "_edt_croc_chip_rtl2_tessent_edt_c1_inst__edt_block_channel3_unused5_i_": ("ScanIn", "unused5_i", 102),
     "_edt_croc_chip_rtl2_tessent_edt_c1_inst__edt_block_channel3_unused6_o_": ("ScanOut", "unused6_o", 102),
 }
+
+EXPECTED_CHANNEL_GROUPS_6X6 = {
+    "_edt_croc_chip_rtl2_tessent_edt_c1_inst__edt_block_channel1_unused3_i_": ("ScanIn", "unused3_i", 45),
+    "_edt_croc_chip_rtl2_tessent_edt_c1_inst__edt_block_channel1_unused4_o_": ("ScanOut", "unused4_o", 45),
+    "_edt_croc_chip_rtl2_tessent_edt_c1_inst__edt_block_channel2_unused4_i_": ("ScanIn", "unused4_i", 45),
+    "_edt_croc_chip_rtl2_tessent_edt_c1_inst__edt_block_channel2_unused5_o_": ("ScanOut", "unused5_o", 45),
+    "_edt_croc_chip_rtl2_tessent_edt_c1_inst__edt_block_channel3_unused5_i_": ("ScanIn", "unused5_i", 45),
+    "_edt_croc_chip_rtl2_tessent_edt_c1_inst__edt_block_channel3_unused6_o_": ("ScanOut", "unused6_o", 45),
+    "_edt_croc_chip_rtl2_tessent_edt_c1_inst__edt_block_channel4_uart_rx_i_": ("ScanIn", "uart_rx_i", 45),
+    "_edt_croc_chip_rtl2_tessent_edt_c1_inst__edt_block_channel4_unused7_o_": ("ScanOut", "unused7_o", 45),
+    "_edt_croc_chip_rtl2_tessent_edt_c1_inst__edt_block_channel5_fetch_en_i_": ("ScanIn", "fetch_en_i", 45),
+    "_edt_croc_chip_rtl2_tessent_edt_c1_inst__edt_block_channel5_unused2_o_": ("ScanOut", "unused2_o", 45),
+    "_edt_croc_chip_rtl2_tessent_edt_c1_inst__edt_block_channel6_ref_clk_i_": ("ScanIn", "ref_clk_i", 45),
+    "_edt_croc_chip_rtl2_tessent_edt_c1_inst__edt_block_channel6_unused3_o_": ("ScanOut", "unused3_o", 45),
+}
+
+SUPPORTED_EDT_CONFIGS = [
+    (EXPECTED_CHANNEL_GROUPS, EXPECTED_SCAN_CHAINS, 102),
+    (EXPECTED_CHANNEL_GROUPS_6X6, EXPECTED_SCAN_CHAINS_6X6, 45),
+]
 
 EXPECTED_WAVEFORMS = {
     "input_time_gen_0": "01 { '0ns' D/U; }",
@@ -330,7 +359,8 @@ def parse_signal_groups(txt: str, raw: str, signals: Dict[str, str]) -> Tuple[Di
     if len(out_gen) != len(set(out_gen)) or sorted(out_gen) != sorted(groups["_po_"]):
         raise StilError("OUTPUT_TIME_GEN_PARTITION", "output_time_gen_0/1 must cleanly partition _po_", line_of(raw, start))
 
-    if scan_groups != EXPECTED_CHANNEL_GROUPS:
+    matched_cfg = next((cfg for cfg in SUPPORTED_EDT_CONFIGS if scan_groups == cfg[0]), None)
+    if matched_cfg is None:
         raise StilError(
             "EDT_CHANNEL_GROUPS_MISMATCH",
             f"EDT scan SignalGroups mismatch: got {len(scan_groups)} groups",
@@ -378,7 +408,7 @@ def parse_timing(txt: str, raw: str) -> int:
     return EXPECTED_PERIOD_NS
 
 
-def parse_scan_structures(txt: str, raw: str) -> None:
+def parse_scan_structures(txt: str, raw: str, expected_chains: List[Tuple[str, str, str]], expected_scan_width: int) -> None:
     blk, start, _ = extract_block(txt, r"\bScanStructures\s*\{", "ScanStructures", 0, raw)
     chains = []
     pos = 0
@@ -397,15 +427,15 @@ def parse_scan_structures(txt: str, raw: str) -> None:
         sclk = re.search(r'\bScanMasterClock\s+"([^"]+)"\s*;', cbody)
         if not all([sl, inv, sin, sout, sclk]):
             raise StilError("INCOMPLETE_SCANCHAIN", f"incomplete ScanChain {cname}", line_of(raw, start + pos))
-        if int(sl.group(1)) != EXPECTED_SCAN_WIDTH or int(inv.group(1)) != 0 or sclk.group(1) != "unused2_i":
+        if int(sl.group(1)) != expected_scan_width or int(inv.group(1)) != 0 or sclk.group(1) != "unused2_i":
             raise StilError("SCANCHAIN_PARAMS_CHANGED", f"ScanChain {cname} params changed", line_of(raw, start + pos))
         chains.append((cname, sin.group(1), sout.group(1)))
         pos = close_idx + 1
-    if chains != EXPECTED_SCAN_CHAINS:
+    if chains != expected_chains:
         raise StilError("SCANCHAINS_MISMATCH", f"ScanStructures mismatch: {chains}", line_of(raw, start))
 
 
-def parse_macro_defs(txt: str, raw: str) -> None:
+def parse_macro_defs(txt: str, raw: str, expected_channel_groups: Dict[str, Tuple[str, str, int]]) -> None:
     blk, start, _ = extract_block(txt, r"\bMacroDefs\s*\{", "MacroDefs", 0, raw)
     m_re = re.compile(r'\s*"([^"]+)"\s*\{')
     pos = 0
@@ -427,7 +457,7 @@ def parse_macro_defs(txt: str, raw: str) -> None:
     v_blk, _, _ = extract_block(sh_blk, r"\bV\s*\{", "V in MacroDef Shift", start, raw)
     assigns = dict(re.findall(r'"([^"]+)"\s*=\s*([^;\s]+)\s*;', v_blk))
     expected_assigns = {"unused0_i": "1", "unused1_i": "0", "unused2_i": "1"}
-    for ch in EXPECTED_CHANNEL_GROUPS:
+    for ch in expected_channel_groups:
         expected_assigns[ch] = "#"
     if assigns != expected_assigns:
         raise StilError("MACRODEF_SHIFT_MISMATCH", f"MacroDef Shift V assignments changed", line_of(raw, start))
@@ -523,9 +553,12 @@ def parse_and_expand(stil_path: Path, pin: str) -> Tuple[List[CycleRow], Dict]:
     txt = strip_comments_preserve_lines(raw)
     signals = parse_signals(txt, raw)
     groups, scan_groups = parse_signal_groups(txt, raw, signals)
+    expected_channel_groups, expected_scan_chains, scan_width = next(
+        cfg for cfg in SUPPORTED_EDT_CONFIGS if scan_groups == cfg[0]
+    )
     period_ns = parse_timing(txt, raw)
-    parse_scan_structures(txt, raw)
-    parse_macro_defs(txt, raw)
+    parse_scan_structures(txt, raw, expected_scan_chains, scan_width)
+    parse_macro_defs(txt, raw, expected_channel_groups)
     parse_pattern_exec(txt, raw)
 
     if pin not in groups["_po_"]:
@@ -686,16 +719,16 @@ def parse_and_expand(stil_path: Path, pin: str) -> Tuple[List[CycleRow], Dict]:
                 if mname != EXPECTED_MACRO:
                     raise StilError("UNKNOWN_MACRO", f"unknown Macro {mname!r}, expected {EXPECTED_MACRO!r}", stmt_line)
                 massigns = parse_macro_assignments(blk, blk_offset, raw, lidx)
-                if set(massigns.keys()) != set(EXPECTED_CHANNEL_GROUPS.keys()):
-                    missing = sorted(set(EXPECTED_CHANNEL_GROUPS.keys()) - set(massigns.keys()))
-                    extra = sorted(set(massigns.keys()) - set(EXPECTED_CHANNEL_GROUPS.keys()))
+                if set(massigns.keys()) != set(expected_channel_groups.keys()):
+                    missing = sorted(set(expected_channel_groups.keys()) - set(massigns.keys()))
+                    extra = sorted(set(massigns.keys()) - set(expected_channel_groups.keys()))
                     raise StilError(
                         "MACRO_CHANNELS_MISMATCH",
                         f"Macro channels mismatch at cycle {len(rows)}: missing={missing}, extra={extra}",
                         stmt_line,
                     )
                 expanded_ch: Dict[str, Tuple[List[str], int]] = {}
-                for ch_name, (ch_dir, _, ch_width) in EXPECTED_CHANNEL_GROUPS.items():
+                for ch_name, (ch_dir, _, ch_width) in expected_channel_groups.items():
                     raw_val, ch_line = massigns[ch_name]
                     allowed = "01" if ch_dir == "ScanIn" else "HLXTZ"
                     bits = expand_vector_str(raw_val, allowed, ch_line, f"Macro.{ch_name} at cycle {len(rows)}")
@@ -713,7 +746,7 @@ def parse_and_expand(stil_path: Path, pin: str) -> Tuple[List[CycleRow], Dict]:
                 else:
                     if last_po is None:
                         raise StilError("MISSING_INIT_PO", f"no _po_ value to inherit in Macro at cycle {start_cyc}", stmt_line)
-                    pin_bits = [last_po[pin_po_idx]] * EXPECTED_SCAN_WIDTH
+                    pin_bits = [last_po[pin_po_idx]] * scan_width
                     pin_line = stmt_line
 
                 for bit_idx, sym in enumerate(pin_bits):
@@ -747,7 +780,7 @@ def parse_and_expand(stil_path: Path, pin: str) -> Tuple[List[CycleRow], Dict]:
                     {
                         "kind": "Macro",
                         "start_cycle0": start_cyc,
-                        "end_cycle0": start_cyc + EXPECTED_SCAN_WIDTH - 1,
+                        "end_cycle0": start_cyc + scan_width - 1,
                         "src_line": stmt_line,
                         "stmt_index": stmt_idx,
                     }

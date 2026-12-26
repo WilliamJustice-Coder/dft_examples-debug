@@ -1,0 +1,15 @@
+flow CrocStuckOpt7DryRunMain {
+    setup {
+        suite CrocStuckOpt7DryRun calls tml.CrocDryRunTest {
+            measurement.specification = setupRef(common.CrocStuckDryRunSpec);
+            measurement.operatingSequence = setupRef(seq.CrocStuckOpt7);
+        }
+    }
+
+    execute {
+        CrocStuckOpt7DryRun.execute();
+        println("CrocStuckOpt7DryRun completed (47023 cycles, 6x6 EDT + physical scan reorder, NO_POWER_SAFE dry-run only).");
+        // BIN_HOOK: auto-enabled when machine DefineBins.java is detected
+        // if (CrocStuckOpt7DryRun.pass) { addBin(1); } else { addBin(2); }
+    }
+}
